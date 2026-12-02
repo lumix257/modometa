@@ -52,7 +52,7 @@ jobs:
       - name: Export Linux game
         run: |
           mkdir -p Fortnite-Lite/build
-          godot --headless --path Fortnite-Lite --export-release "Linux/X11" Fortnite-Lite/build/Fortnite-Lite.x86_64
+          godot --headless --path Fortnite-Lite --export-release "Linux/X11" build/Fortnite-Lite.x86_64
           test -s Fortnite-Lite/build/Fortnite-Lite.x86_64
 
       - name: Build AppImage
