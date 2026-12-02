@@ -259,13 +259,16 @@ func _make_pois() -> void:
 	_spawn_asset("res://assets/tent.glb", Vector3(-68, 0.72, -34), 1.3)
 
 func _make_house(pos: Vector3, wall_color: Color, variant: int) -> void:
-	var wall_mat := wall_color
-	_solid_box("House walls", pos + Vector3(0, 1.4, 0), Vector3(7.0, 2.8, 6.0), wall_mat)
+	var wall_thickness := 0.22
+	_solid_box("House left wall", pos + Vector3(-3.4, 1.4, 0), Vector3(wall_thickness, 2.8, 6.0), wall_color)
+	_solid_box("House right wall", pos + Vector3(3.4, 1.4, 0), Vector3(wall_thickness, 2.8, 6.0), wall_color)
+	_solid_box("House back wall", pos + Vector3(0, 1.4, 2.9), Vector3(6.8, 2.8, wall_thickness), wall_color)
+	_solid_box("House front left", pos + Vector3(-2.25, 1.4, -2.9), Vector3(2.3, 2.8, wall_thickness), wall_color)
+	_solid_box("House front right", pos + Vector3(2.25, 1.4, -2.9), Vector3(2.3, 2.8, wall_thickness), wall_color)
 	_solid_box("House roof", pos + Vector3(0, 3.15, 0), Vector3(8.0, 0.55, 7.0), Color(0.43, 0.18 + float(variant) * 0.035, 0.15))
-	_solid_box("Front door", pos + Vector3(0, 0.95, -3.06), Vector3(1.1, 1.9, 0.12), Color(0.26, 0.15, 0.09))
+	_solid_box("Front door", pos + Vector3(0, 0.95, -2.92), Vector3(1.1, 1.9, 0.10), Color(0.26, 0.15, 0.09))
 	for side in [-1.0, 1.0]:
-		_solid_box("Window", pos + Vector3(side * 2.25, 1.75, -3.08), Vector3(1.1, 0.85, 0.12), Color(0.18, 0.55, 0.72))
-		_solid_box("Window frame", pos + Vector3(side * 2.25, 1.75, -3.16), Vector3(1.23, 0.08, 0.08), Color(0.24, 0.16, 0.1))
+		_solid_box("Window", pos + Vector3(side * 2.25, 1.75, -3.02), Vector3(1.1, 0.85, 0.08), Color(0.18, 0.55, 0.72))
 
 func _scatter_nature() -> void:
 	for i in range(52):
@@ -387,10 +390,10 @@ func _spawn_player() -> void:
 
 func _spawn_bots(amount: int) -> void:
 	for i in range(amount):
-		var island := (i % (ISLAND_CENTERS.size() - 1)) + 1
+		var island := 0
 		var center: Vector2 = ISLAND_CENTERS[island]
-		var angle := randf() * TAU
-		var distance := randf_range(4.0, ISLAND_RADII[island] * 0.55)
+		var angle := TAU * float(i) / float(amount) + randf_range(-0.16, 0.16)
+		var distance := randf_range(22.0, 37.0)
 		var bot := CharacterBody3D.new()
 		bot.name = "Bot_%02d" % (i + 1)
 		bot.set_script(BOT_SCRIPT)
@@ -568,7 +571,7 @@ func _update_hud() -> void:
 	if is_instance_valid(player):
 		health_bar.value = clampf(player.health, 0.0, 100.0)
 		hud_health.text = "VIDA  %03d" % int(maxf(0, player.health))
-		hud_ammo.text = "%s     %02d" % [player.weapon_name(), player.ammo]
+		hud_ammo.text = "%s     %02d / %02d" % [player.weapon_name(), player.ammo, player.reserve_ammo]
 
 func place_build(pos: Vector3) -> void:
 	if built >= 50:
@@ -625,7 +628,7 @@ func open_chest() -> void:
 			nearest = chest
 	if nearest:
 		nearest.queue_free()
-		player.ammo += 24
+		player.reserve_ammo += 24
 		player.health = minf(100.0, player.health + 14.0)
 		player.materials += 15
 		play_sfx("chest")
