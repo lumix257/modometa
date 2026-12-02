@@ -622,7 +622,7 @@ func open_chest() -> void:
 	for chest in get_tree().get_nodes_in_group("chests"):
 		if not is_instance_valid(chest):
 			continue
-		var distance := player.global_position.distance_to(chest.global_position)
+		var distance: float = player.global_position.distance_to(chest.global_position)
 		if distance < nearest_distance:
 			nearest_distance = distance
 			nearest = chest
