@@ -4,12 +4,14 @@ const WORLD_SIZE := 600.0
 const GRID := 96
 const TREE_COUNT := 120
 var terrain_noise := FastNoiseLite.new()
+var height_image: Image
 var poi_positions: Array[Vector3] = []
 
 func _ready() -> void:
 	terrain_noise.seed = 74192
 	terrain_noise.frequency = 0.018
 	terrain_noise.fractal_octaves = 3
+	_load_classic_heightmap()
 	_make_sky()
 	_make_ocean()
 	_make_terrain()
@@ -18,7 +20,21 @@ func _ready() -> void:
 	_scatter_trees()
 	_make_distant_hills()
 
+func _load_classic_heightmap() -> void:
+	var source := load("res://assets/ch1_7_40_height.png") as Texture2D
+	if source:
+		height_image = source.get_image()
+		if height_image and height_image.is_compressed():
+			height_image.decompress()
+
 func height_at(x: float, z: float) -> float:
+	if height_image:
+		var u := clampf((x / WORLD_SIZE) + 0.5, 0.0, 1.0)
+		var v := clampf(0.5 - (z / WORLD_SIZE), 0.0, 1.0)
+		var px := clampi(int(u * float(height_image.get_width() - 1)), 0, height_image.get_width() - 1)
+		var py := clampi(int(v * float(height_image.get_height() - 1)), 0, height_image.get_height() - 1)
+		var height_value := height_image.get_pixel(px, py).r
+		return height_value * 50.0 - 6.0
 	var distance := Vector2(x, z).length()
 	var falloff := clampf((278.0 - distance) / 48.0, 0.0, 1.0)
 	var broad := sin(x * 0.011) * cos(z * 0.013) * 2.0
@@ -100,12 +116,14 @@ func _make_terrain() -> void:
 	add_child(body)
 
 func _add_terrain_vertex(surface: SurfaceTool, faces: PackedVector3Array, p: Vector3) -> void:
-	var distance := Vector2(p.x, p.z).length()
 	var color := Color("#6c9b48")
-	if distance > 230.0:
-		color = Color("#c8b17a")
-	elif p.y > 4.2:
-		color = Color("#72935a")
+	# The v7.40 island had snow in the southwest and desert in the southeast.
+	if p.x < -92.0 and p.z > 12.0:
+		color = Color("#e1e6e8")
+	elif p.x > 118.0 and p.z > 64.0:
+		color = Color("#c9ad70")
+	elif p.y > 17.0:
+		color = Color("#829b72")
 	else:
 		var variation := terrain_noise.get_noise_2d(p.x * 2.3, p.z * 2.3) * 0.035
 		color = Color(0.32 + variation, 0.49 + variation, 0.20 + variation)
@@ -151,16 +169,27 @@ func _make_roads() -> void:
 		add_child(stripe)
 
 func _make_classic_pois() -> void:
-	_poi("TILTED TOWERS", Vector3(12, 0, -18), "city", 6)
-	_poi("PLEASANT PARK", Vector3(-142, 0, -128), "suburb", 5)
-	_poi("RETAIL ROW", Vector3(145, 0, 115), "retail", 5)
-	_poi("DUSTY DEPOT", Vector3(92, 0, -42), "depot", 3)
-	_poi("SALTY SPRINGS", Vector3(-95, 0, 124), "suburb", 4)
-	_poi("GREASY GROVE", Vector3(-210, 0, 65), "retail", 4)
-	_poi("TOMATO TOWN", Vector3(28, 0, 190), "retail", 2)
-	_poi("LONELY LODGE", Vector3(213, 0, 38), "lodge", 2)
-	_poi("WAILING WOODS", Vector3(205, 0, -166), "forest", 2)
-	_poi("LOOT LAKE", Vector3(-82, 0, -8), "lake", 1)
+	# Positions are mapped from the Chapter 1 Season 7.40 island minimap.
+	_poi("JUNK JUNCTION", Vector3(-199, 0, -237), "depot", 2)
+	_poi("HAUNTED HILLS", Vector3(-206, 0, -162), "lodge", 2)
+	_poi("PLEASANT PARK", Vector3(-136, 0, -112), "suburb", 4)
+	_poi("SNOBBY SHORES", Vector3(-253, 0, -21), "suburb", 3)
+	_poi("TILTED TOWERS", Vector3(-83, 0, 35), "city", 5)
+	_poi("LOOT LAKE", Vector3(-44, 0, -66), "lake", 1)
+	_poi("LAZY LINKS", Vector3(9, 0, -176), "suburb", 3)
+	_poi("TOMATO TEMPLE", Vector3(33, 0, -108), "retail", 3)
+	_poi("WAILING WOODS", Vector3(191, 0, -148), "forest", 2)
+	_poi("LONELY LODGE", Vector3(245, 0, -23), "lodge", 2)
+	_poi("DUSTY DIVOT", Vector3(33, 0, 34), "depot", 3)
+	_poi("RETAIL ROW", Vector3(120, 0, 28), "retail", 4)
+	_poi("SALTY SPRINGS", Vector3(33, 0, 108), "suburb", 3)
+	_poi("SHIFTY SHAFTS", Vector3(-60, 0, 116), "depot", 2)
+	_poi("FATAL FIELDS", Vector3(27, 0, 178), "suburb", 3)
+	_poi("PARADISE PALMS", Vector3(192, 0, 150), "retail", 3)
+	_poi("POLAR PEAK", Vector3(-103, 0, 157), "city", 2)
+	_poi("FROSTY FLIGHTS", Vector3(-253, 0, 204), "depot", 3)
+	_poi("HAPPY HAMLET", Vector3(-94, 0, 233), "suburb", 3)
+	_poi("LUCKY LANDING", Vector3(23, 0, 268), "retail", 2)
 
 func _poi(label: String, center: Vector3, kind: String, amount: int) -> void:
 	poi_positions.append(center)

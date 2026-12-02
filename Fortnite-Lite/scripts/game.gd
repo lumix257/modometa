@@ -59,6 +59,8 @@ var bus_active := false
 var bus_elapsed := 0.0
 var player_dropped := false
 var shield_bar: ProgressBar
+var minimap: TextureRect
+var map_marker: ColorRect
 
 func _ready() -> void:
 	randomize()
@@ -295,10 +297,10 @@ func _spawn_asset(path: String, pos: Vector3, scale_value: float) -> Node3D:
 
 func _scatter_chests() -> void:
 	var locations := [
-		Vector3(-145, 0, -132), Vector3(145, 0, 116), Vector3(92, 0, -42),
-		Vector3(-95, 0, 124), Vector3(-210, 0, 65), Vector3(28, 0, 190),
-		Vector3(213, 0, 38), Vector3(205, 0, -166), Vector3(12, 0, -18),
-		Vector3(-82, 0, -8), Vector3(170, 0, -148), Vector3(-160, 0, 150)
+		Vector3(-136, 0, -112), Vector3(120, 0, 28), Vector3(33, 0, 34),
+		Vector3(33, 0, 108), Vector3(-199, 0, -237), Vector3(27, 0, 178),
+		Vector3(192, 0, 150), Vector3(191, 0, -148), Vector3(-83, 0, 35),
+		Vector3(-253, 0, 204), Vector3(245, 0, -23), Vector3(-44, 0, -66)
 	]
 	var world: Variant = get_node("ChapterOneIsland")
 	for center in locations:
@@ -373,10 +375,10 @@ func _spawn_player() -> void:
 func _spawn_bots(amount: int) -> void:
 	var world: Variant = get_node("ChapterOneIsland")
 	var spawn_points := [
-		Vector2(-142, -128), Vector2(145, 115), Vector2(92, -42),
-		Vector2(-95, 124), Vector2(-210, 65), Vector2(28, 190),
-		Vector2(213, 38), Vector2(205, -166), Vector2(12, -18),
-		Vector2(-175, -125), Vector2(130, 95), Vector2(-82, -8)
+		Vector2(-136, -112), Vector2(120, 28), Vector2(33, 34),
+		Vector2(33, 108), Vector2(-199, -237), Vector2(27, 178),
+		Vector2(192, 150), Vector2(191, -148), Vector2(-83, 35),
+		Vector2(-253, 204), Vector2(245, -23), Vector2(-44, -66)
 	]
 	for i in range(amount):
 		var point: Vector2 = spawn_points[i % spawn_points.size()]
@@ -501,6 +503,8 @@ func _make_hud() -> void:
 	shield_bar.max_value = 100
 	shield_bar.show_percentage = false
 	layer.add_child(shield_bar)
+
+	_make_minimap(layer)
 
 	hud_health = Label.new()
 	hud_health.position = Vector2(22, 608)
@@ -651,6 +655,51 @@ func _alive_bots() -> int:
 			alive += 1
 	return alive
 
+func _make_minimap(layer: CanvasLayer) -> void:
+	var frame := Panel.new()
+	frame.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	frame.offset_left = -204
+	frame.offset_top = 18
+	frame.offset_right = -18
+	frame.offset_bottom = 204
+	var frame_style := StyleBoxFlat.new()
+	frame_style.bg_color = Color(0.025, 0.045, 0.065, 0.88)
+	frame_style.border_color = Color("#e5e9eb")
+	frame_style.set_border_width_all(3)
+	frame_style.set_corner_radius_all(5)
+	frame.add_theme_stylebox_override("panel", frame_style)
+	layer.add_child(frame)
+
+	minimap = TextureRect.new()
+	minimap.position = Vector2(5, 5)
+	minimap.size = Vector2(176, 176)
+	minimap.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	minimap.stretch_mode = TextureRect.STRETCH_SCALE
+	minimap.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	if ResourceLoader.exists("res://assets/ch1_7_40_minimap.png"):
+		minimap.texture = load("res://assets/ch1_7_40_minimap.png")
+	frame.add_child(minimap)
+
+	map_marker = ColorRect.new()
+	map_marker.color = Color("#ffdf48")
+	map_marker.size = Vector2(8, 8)
+	map_marker.position = Vector2(84, 84)
+	minimap.add_child(map_marker)
+
+	var north := Label.new()
+	north.text = "N"
+	north.position = Vector2(88, 2)
+	north.add_theme_font_size_override("font_size", 12)
+	north.add_theme_color_override("font_color", Color.WHITE)
+	frame.add_child(north)
+
+func _update_minimap_marker() -> void:
+	if not is_instance_valid(map_marker) or not is_instance_valid(player):
+		return
+	var ratio_x := clampf(player.global_position.x / 600.0 + 0.5, 0.0, 1.0)
+	var ratio_y := clampf(0.5 - player.global_position.z / 600.0, 0.0, 1.0)
+	map_marker.position = Vector2(ratio_x * 168.0 + 1.0, ratio_y * 168.0 + 1.0)
+
 func _update_hud() -> void:
 	if not is_instance_valid(hud_top):
 		return
@@ -659,6 +708,7 @@ func _update_hud() -> void:
 	hud_top.text = "ELIMS  %02d     RIVAIS  %02d" % [kills, _alive_bots()]
 	hud_timer.text = "%02d:%02d" % [minutes, seconds]
 	if is_instance_valid(player):
+		_update_minimap_marker()
 		health_bar.value = clampf(player.health, 0.0, 100.0)
 		shield_bar.value = clampf(player.shield, 0.0, 100.0)
 		hud_health.text = "VIDA  %03d     ESCUDO  %03d" % [int(maxf(0, player.health)), int(maxf(0, player.shield))]

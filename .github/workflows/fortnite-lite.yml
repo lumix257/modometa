@@ -32,7 +32,16 @@ jobs:
         run: |
           set -eux
           apt-get update
-          apt-get install -y file squashfs-tools desktop-file-utils
+          apt-get install -y curl file squashfs-tools desktop-file-utils
+
+      - name: Download Chapter 1 Season 7.40 map data
+        run: |
+          set -eux
+          mkdir -p Fortnite-Lite/assets
+          curl -fL --retry 3 "https://raw.githubusercontent.com/Snakey-Systems/FortniteHeightmaps/main/Chapter%201/7.40/Height.png" -o Fortnite-Lite/assets/ch1_7_40_height.png
+          curl -fL --retry 3 "https://raw.githubusercontent.com/Snakey-Systems/FortniteHeightmaps/main/Chapter%201/7.40/Minimap/MiniMapAthena.png" -o Fortnite-Lite/assets/ch1_7_40_minimap.png
+          test -s Fortnite-Lite/assets/ch1_7_40_height.png
+          test -s Fortnite-Lite/assets/ch1_7_40_minimap.png
 
       - name: Install official Godot export templates
         run: |
@@ -94,7 +103,7 @@ jobs:
           set -eux
           size=$(stat -c%s Fortnite-Lite-x86_64.AppImage)
           echo "AppImage size: $size bytes"
-          test "$size" -le 800000000
+          test "$size" -lt 800000000
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
