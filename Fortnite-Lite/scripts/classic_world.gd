@@ -133,24 +133,31 @@ func _add_terrain_vertex(surface: SurfaceTool, faces: PackedVector3Array, p: Vec
 	faces.append(p)
 
 func _make_roads() -> void:
+	# Main routes between the classic Chapter 1 Season 7 locations.
 	var roads := [
-		[Vector3(-210, 0, -120), Vector3(-80, 0, -35)],
-		[Vector3(-80, 0, -35), Vector3(20, 0, -15)],
-		[Vector3(20, 0, -15), Vector3(130, 0, 100)],
-		[Vector3(-90, 0, 100), Vector3(20, 0, -15)],
-		[Vector3(20, 0, -15), Vector3(205, 0, -150)],
-		[Vector3(-200, 0, 80), Vector3(-90, 0, 100)]
+		[Vector3(-199, 0, -237), Vector3(-136, 0, -112)],
+		[Vector3(-136, 0, -112), Vector3(-83, 0, 35)],
+		[Vector3(-83, 0, 35), Vector3(33, 0, 108)],
+		[Vector3(33, 0, 108), Vector3(27, 0, 178)],
+		[Vector3(27, 0, 178), Vector3(192, 0, 150)],
+		[Vector3(-136, 0, -112), Vector3(-44, 0, -66)],
+		[Vector3(-44, 0, -66), Vector3(33, 0, 34)],
+		[Vector3(33, 0, 34), Vector3(120, 0, 28)],
+		[Vector3(33, 0, -108), Vector3(191, 0, -148)],
+		[Vector3(-253, 0, 204), Vector3(-94, 0, 233)],
+		[Vector3(-94, 0, 233), Vector3(23, 0, 268)]
 	]
 	for segment in roads:
 		var start: Vector3 = segment[0]
 		var finish: Vector3 = segment[1]
 		var delta := finish - start
+		var midpoint := (start + finish) * 0.5
 		var length := Vector2(delta.x, delta.z).length()
 		var road := MeshInstance3D.new()
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(8.5, 0.16, length)
 		road.mesh = mesh
-		road.position = Vector3((start.x + finish.x) * 0.5, height_at(start.x, start.z) + 0.12, (start.z + finish.z) * 0.5)
+		road.position = Vector3(midpoint.x, height_at(midpoint.x, midpoint.z) + 0.12, midpoint.z)
 		road.rotation.y = atan2(delta.x, delta.z)
 		var material := StandardMaterial3D.new()
 		material.albedo_color = Color("#555b5c")

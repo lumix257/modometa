@@ -63,6 +63,7 @@ var minimap: TextureRect
 var map_marker: ColorRect
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	randomize()
 	_make_world()
 	_spawn_player()
@@ -87,7 +88,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_F9: player.set_skin(8)
 
 func _process(delta: float) -> void:
-	if not match_started or match_ended:
+	if get_tree().paused or not match_started or match_ended:
 		return
 	if bus_active:
 		_update_battle_bus(delta)
@@ -370,6 +371,7 @@ func _spawn_player() -> void:
 	player.position = Vector3(-270, 95, -188)
 	player.skin_id = 0
 	player.in_bus = true
+	player.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(player)
 
 func _spawn_bots(amount: int) -> void:
@@ -390,6 +392,7 @@ func _spawn_bots(amount: int) -> void:
 		bot.set_script(BOT_SCRIPT)
 		bot.position = Vector3(x, world.height_at(x, z) + 1.0, z)
 		bot.skin_id = randi_range(0, 8)
+		bot.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(bot)
 		bot.target = player
 		bots.append(bot)
