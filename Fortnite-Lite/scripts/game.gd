@@ -53,6 +53,7 @@ var menu_title: Label
 var menu_subtitle: Label
 var menu_button: Button
 var sfx_players: Dictionary = {}
+var storm_visual: MeshInstance3D
 
 func _ready() -> void:
 	randomize()
@@ -82,6 +83,8 @@ func _process(delta: float) -> void:
 		return
 	match_time = maxf(0.0, match_time - delta)
 	storm_radius = maxf(18.0, 132.0 - (1200.0 - match_time) * 0.095)
+	if is_instance_valid(storm_visual):
+		storm_visual.scale = Vector3(storm_radius / 132.0, 1.0, storm_radius / 132.0)
 	if is_instance_valid(player):
 		var player_distance := Vector2(player.global_position.x, player.global_position.z).length()
 		if player_distance > storm_radius:
@@ -134,6 +137,23 @@ func _make_world() -> void:
 	water_mat.metallic = 0.08
 	water.material_override = water_mat
 	add_child(water)
+
+	storm_visual = MeshInstance3D.new()
+	var storm_ring := TorusMesh.new()
+	storm_ring.inner_radius = 130.5
+	storm_ring.outer_radius = 132.0
+	storm_ring.rings = 128
+	storm_ring.ring_segments = 6
+	storm_visual.mesh = storm_ring
+	storm_visual.position.y = 1.25
+	var storm_mat := StandardMaterial3D.new()
+	storm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	storm_mat.albedo_color = Color(0.20, 0.62, 1.0, 0.88)
+	storm_mat.emission_enabled = true
+	storm_mat.emission = Color(0.10, 0.38, 1.0)
+	storm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	storm_visual.material_override = storm_mat
+	add_child(storm_visual)
 
 	for i in range(ISLAND_CENTERS.size()):
 		_make_island(i)
@@ -225,8 +245,13 @@ func _make_pois() -> void:
 	_spawn_asset("res://assets/watertower.glb", Vector3(76, 0.72, -34), 1.0)
 	_spawn_asset("res://assets/barrel.glb", Vector3(63, 0.72, -28), 1.3)
 	_spawn_asset("res://assets/crate_big.glb", Vector3(73, 0.72, -26), 1.2)
+	_spawn_asset("res://assets/car_sedan.glb", Vector3(82, 0.72, -42), 1.15)
+	_spawn_asset("res://assets/streetlight.glb", Vector3(70, 0.72, -47), 1.0)
+	_spawn_asset("res://assets/trafficlight.glb", Vector3(61, 0.72, -42), 0.9)
 	_make_house(Vector3(68, 0.7, 41), Color(0.68, 0.52, 0.32), 1)
 	_spawn_asset("res://assets/fence_wood.glb", Vector3(58, 0.72, 41), 1.4)
+	_spawn_asset("res://assets/bench.glb", Vector3(72, 0.72, 47), 1.2)
+	_spawn_asset("res://assets/log_large.glb", Vector3(-70, 0.72, -28), 1.0)
 	_spawn_asset("res://assets/rock_c.glb", Vector3(6, 0.72, 88), 2.2)
 	_spawn_asset("res://assets/rock_c.glb", Vector3(-5, 0.72, 87), 1.6)
 	_make_house(Vector3(-68, 0.7, 40), Color(0.52, 0.47, 0.33), 2)
@@ -553,6 +578,10 @@ func place_build(pos: Vector3) -> void:
 	var body := StaticBody3D.new()
 	body.name = "PlayerBuild_%02d" % built
 	body.position = pos
+	if build_kind == 1:
+		body.position.y = player.global_position.y + 0.12
+	elif build_kind == 2:
+		body.position.y = player.global_position.y + 0.8
 	body.rotation.y = player.rotation.y
 	var mesh := BoxMesh.new()
 	var box_size := Vector3(4.0, 3.0, 0.24)
@@ -608,6 +637,10 @@ func register_kill() -> void:
 	kills += 1
 	play_sfx("hit")
 	hud_notice.text = "ELIMINAÇÃO!  •  %d" % kills
+
+func show_notice(message: String) -> void:
+	if is_instance_valid(hud_notice):
+		hud_notice.text = message
 
 func spawn_tracer(from: Vector3, to: Vector3, tint: Color = Color(1.0, 0.7, 0.25)) -> void:
 	var immediate := ImmediateMesh.new()
