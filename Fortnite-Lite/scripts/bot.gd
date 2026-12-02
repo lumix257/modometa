@@ -134,11 +134,11 @@ func _physics_process(delta: float) -> void:
 	var direction := Vector3.ZERO
 	var target_distance := 999.0
 	if is_instance_valid(target):
-		var offset := target.global_position - global_position
+		var offset: Vector3 = target.global_position - global_position
 		offset.y = 0.0
 		target_distance = offset.length()
 		if target_distance < 145.0:
-			var toward := offset.normalized()
+			var toward: Vector3 = offset.normalized()
 			if target_distance > 14.0:
 				direction = toward
 			elif target_distance < 7.0:
@@ -182,7 +182,7 @@ func _attack_target() -> void:
 	if not is_instance_valid(target) or target.health <= 0.0:
 		return
 	var origin := global_position + Vector3(0, 1.25, 0)
-	var destination := target.global_position + Vector3(0, 1.1, 0)
+	var destination: Vector3 = target.global_position + Vector3(0, 1.1, 0)
 	var query := PhysicsRayQueryParameters3D.create(origin, destination)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
