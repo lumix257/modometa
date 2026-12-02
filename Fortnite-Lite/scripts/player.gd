@@ -296,14 +296,14 @@ func _shoot() -> void:
 	ammo -= 1
 	var origin := camera.global_position
 	var direction := -camera.global_transform.basis.z
-	var target_point := origin + direction * WEAPON_RANGE[weapon_index]
+	var target_point: Vector3 = origin + direction * WEAPON_RANGE[weapon_index]
 	var query := PhysicsRayQueryParameters3D.create(origin, target_point)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit:
 		target_point = hit.position
 		if hit.collider.is_in_group("bots") and not hit.collider.dead:
-			var damage := WEAPON_DAMAGE[weapon_index]
+			var damage: float = WEAPON_DAMAGE[weapon_index]
 			if weapon_index == 1:
 				damage *= randf_range(0.78, 1.16)
 			hit.collider.take_damage(damage)
