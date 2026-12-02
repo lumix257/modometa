@@ -20,7 +20,7 @@ var speed := 3.7
 var think_timer := 0.0
 var attack_timer := 0.0
 var death_timer := 2.0
-var target: Node3D
+var target: Variant
 var wander_direction := Vector3.ZERO
 var model_root: Node3D
 var animation_player: AnimationPlayer
