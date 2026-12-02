@@ -19,7 +19,11 @@ const WEAPON_RANGE := [105.0, 48.0, 74.0]
 
 var speed := 8.0
 var health := 100.0
-var ammo := 120
+var ammo := 30
+var reserve_ammo := 90
+var magazine_capacity := 30
+var reload_timer := 0.0
+var attack_anim_timer := 0.0
 var materials := 60
 var gravity := 22.0
 var skin_id := 0
@@ -32,7 +36,7 @@ var weapon_root: Node3D
 var shot_cooldown := 0.0
 var build_cooldown := 0.0
 var emote_timer := 0.0
-var emote_index := 0
+var emote_index := -1
 var emote_phase := 0.0
 var is_crouching := false
 var is_aiming := false
@@ -162,8 +166,11 @@ func _play_animation(mode: String) -> void:
 		"walk": tags = ["walk"]
 		"run": tags = ["run", "sprint"]
 		"jump": tags = ["jump"]
-		"attack": tags = ["attack", "slash", "shoot"]
-		"emote": tags = ["dance", "cheer", "wave", "victory"]
+		"attack": tags = ["1h_ranged_shoot", "2h_ranged_shoot", "ranged_shoot"]
+		"reload": tags = ["1h_ranged_reload", "2h_ranged_reload", "ranged_reload"]
+		"emote0": tags = ["cheer"]
+		"emote1": tags = ["interact", "use_item"]
+		"emote2": tags = ["throw", "pickup"]
 		"death": tags = ["death", "die"]
 	for animation_name in animation_player.get_animation_list():
 		var key := animation_name.to_lower()
@@ -201,12 +208,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_2: _select_weapon(1)
 		elif event.keycode == KEY_3: _select_weapon(2)
 		elif event.keycode == KEY_G: _play_emote()
+		elif event.keycode == KEY_R: _reload()
 		elif event.keycode == KEY_Z: get_parent().cycle_build_kind()
 
 func _physics_process(delta: float) -> void:
 	shot_cooldown = maxf(0.0, shot_cooldown - delta)
 	build_cooldown = maxf(0.0, build_cooldown - delta)
 	emote_timer = maxf(0.0, emote_timer - delta)
+	reload_timer = maxf(0.0, reload_timer - delta)
+	attack_anim_timer = maxf(0.0, attack_anim_timer - delta)
+	if reload_timer == 0.0 and ammo < magazine_capacity and reserve_ammo > 0:
+		var needed: int = magazine_capacity - ammo
+		var loaded: int = mini(needed, reserve_ammo)
+		ammo += loaded
+		reserve_ammo -= loaded
+		get_parent().show_notice("Recarregado  •  %d no pente" % ammo)
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	else:
@@ -234,7 +250,7 @@ func _physics_process(delta: float) -> void:
 	camera_pivot.position.y = lerpf(camera_pivot.position.y, 1.18 if is_crouching else 1.48, delta * 10.0)
 	_update_animation(input_vector.length() > 0.1, sprinting, delta)
 
-	if Input.is_action_pressed("fire") and shot_cooldown <= 0.0 and emote_timer <= 0.0:
+	if Input.is_action_pressed("fire") and shot_cooldown <= 0.0 and emote_timer <= 0.0 and reload_timer <= 0.0:
 		_shoot()
 		shot_cooldown = WEAPON_INTERVAL[weapon_index]
 	if Input.is_action_just_pressed("build") and build_cooldown <= 0.0:
@@ -280,7 +296,14 @@ func _play_emote() -> void:
 		model_root.position.y = 0.0
 		model_root.rotation = Vector3.ZERO
 	_play_animation("emote")
-	get_parent().show_notice(["DANÇA: VITÓRIA", "DANÇA: GIRO", "DANÇA: ROBÔ"][emote_index])
+	get_parent().show_notice(["EMOTE: COMEMORAÇÃO", "EMOTE: SAUDAÇÃO", "EMOTE: ARREMESSO"][emote_index])
+
+func _reload() -> void:
+	if reload_timer > 0.0 or ammo >= magazine_capacity or reserve_ammo <= 0:
+		return
+	reload_timer = 1.15
+	_play_animation("reload")
+	get_parent().show_notice("Recarregando...")
 
 func _select_weapon(index: int) -> void:
 	weapon_index = clampi(index, 0, 2)
@@ -291,9 +314,10 @@ func weapon_name() -> String:
 
 func _shoot() -> void:
 	if ammo <= 0:
-		get_parent().show_notice("Sem munição! Procure um baú.")
+		_reload()
 		return
 	ammo -= 1
+	attack_anim_timer = 0.22
 	var origin := camera.global_position
 	var direction := -camera.global_transform.basis.z
 	var target_point: Vector3 = origin + direction * WEAPON_RANGE[weapon_index]
