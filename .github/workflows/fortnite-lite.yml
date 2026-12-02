@@ -24,13 +24,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install official Godot export templates
+        run: |
+          set -eux
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.4.1.stable"
+          wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz -O /tmp/godot-templates.tpz
+          unzip -q /tmp/godot-templates.tpz -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/4.4.1.stable/"
+          test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/linux_release.x86_64"
+
       - name: Import project assets
         run: godot --headless --editor --path Fortnite-Lite --quit
+
+      - name: Validate project startup
+        run: |
+          set -o pipefail
+          godot --headless --path Fortnite-Lite --quit-after 8 2>&1 | tee /tmp/fortnite-lite-smoke.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:" /tmp/fortnite-lite-smoke.log; then
+            exit 1
+          fi
 
       - name: Export Linux game
         run: |
           mkdir -p build
           godot --headless --path Fortnite-Lite --export-release "Linux/X11" build/Fortnite-Lite.x86_64
+          test -s build/Fortnite-Lite.x86_64
 
       - name: Build AppImage
         run: |
@@ -57,7 +75,8 @@ jobs:
           cp Fortnite-Lite/icon.svg AppDir/fortnite-lite.svg
           wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -O appimagetool
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool AppDir Fortnite-Lite-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool AppDir Fortnite-Lite-x86_64.AppImage
+          test -s Fortnite-Lite-x86_64.AppImage
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
