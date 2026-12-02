@@ -1,12 +1,6 @@
 extends CharacterBody3D
 
-const CHARACTER_SCENES := [
-	"res://assets/char_knight.glb",
-	"res://assets/char_barbarian.glb",
-	"res://assets/char_mage.glb",
-	"res://assets/char_rogue.glb",
-	"res://assets/char_rogue_hooded.glb"
-]
+const HUMANOID_SCRIPT := preload("res://scripts/humanoid.gd")
 const SKIN_TINTS := [
 	Color(1.0, 1.0, 1.0), Color(0.72, 0.92, 1.0), Color(1.0, 0.78, 0.64),
 	Color(0.75, 1.0, 0.76), Color(1.0, 0.92, 0.58), Color(0.88, 0.78, 1.0),
@@ -19,6 +13,10 @@ const WEAPON_RANGE := [105.0, 48.0, 74.0]
 
 var speed := 8.0
 var health := 100.0
+var shield := 0.0
+var in_bus := true
+var gliding := false
+var glider_root: Node3D
 var ammo := 30
 var reserve_ammo := 90
 var magazine_capacity := 30
@@ -47,7 +45,57 @@ func _ready() -> void:
 	_make_camera()
 	_make_weapon()
 	set_skin(skin_id)
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func begin_glide(drop_position: Vector3) -> void:
+	in_bus = false
+	gliding = true
+	global_position = drop_position
+	velocity = Vector3(0, -3.0, 0)
+	_make_glider()
+
+func _make_glider() -> void:
+	if is_instance_valid(glider_root):
+		glider_root.queue_free()
+	glider_root = Node3D.new()
+	glider_root.name = "Glider"
+	glider_root.position = Vector3(0, 2.75, 0)
+	add_child(glider_root)
+	var canopy := MeshInstance3D.new()
+	var canopy_mesh := SphereMesh.new()
+	canopy_mesh.radius = 2.0
+	canopy_mesh.height = 0.85
+	canopy_mesh.radial_segments = 12
+	canopy_mesh.rings = 5
+	canopy.mesh = canopy_mesh
+	canopy.scale = Vector3(1.0, 0.36, 0.82)
+	var canopy_mat := StandardMaterial3D.new()
+	canopy_mat.albedo_color = Color("#e74b35")
+	canopy_mat.roughness = 0.8
+	canopy.material_override = canopy_mat
+	glider_root.add_child(canopy)
+	var center := MeshInstance3D.new()
+	var center_mesh := BoxMesh.new()
+	center_mesh.size = Vector3(0.34, 0.72, 0.34)
+	center.mesh = center_mesh
+	center.position.y = -0.42
+	var center_mat := StandardMaterial3D.new()
+	center_mat.albedo_color = Color("#f1c84b")
+	center.material_override = center_mat
+	glider_root.add_child(center)
+	for side in [-1.0, 1.0]:
+		var cable := MeshInstance3D.new()
+		var cable_mesh := CylinderMesh.new()
+		cable_mesh.top_radius = 0.025
+		cable_mesh.bottom_radius = 0.025
+		cable_mesh.height = 2.1
+		cable.mesh = cable_mesh
+		cable.position = Vector3(side * 0.85, -1.0, 0)
+		cable.rotation.z = side * 0.38
+		var cable_mat := StandardMaterial3D.new()
+		cable_mat.albedo_color = Color("#30343a")
+		cable.material_override = cable_mat
+		glider_root.add_child(cable)
 
 func _make_collision() -> void:
 	var collision := CollisionShape3D.new()
@@ -117,23 +165,15 @@ func set_skin(index: int) -> void:
 	if is_instance_valid(model_root):
 		model_root.queue_free()
 		model_root = null
-		animation_player = null
-	var path: String = CHARACTER_SCENES[skin_id % CHARACTER_SCENES.size()]
-	var packed := load(path) as PackedScene
-	if packed:
-		model_root = packed.instantiate() as Node3D
-	if model_root:
-		model_root.name = "CharacterVisual"
-		model_root.scale = Vector3.ONE * 0.98
-		add_child(model_root)
-		_tint_model()
-		animation_player = _find_animation_player(model_root)
-		_play_animation("idle")
-	else:
-		_make_fallback_character()
-	var notice := "Visual %d/9 equipado" % (skin_id + 1)
+	animation_player = null
+	model_root = Node3D.new()
+	model_root.name = "ClassicRecruit"
+	model_root.set_script(HUMANOID_SCRIPT)
+	add_child(model_root)
+	if model_root.has_method("set_skin"):
+		model_root.set_skin(skin_id)
 	if get_parent() and get_parent().has_method("show_notice"):
-		get_parent().show_notice(notice)
+		get_parent().show_notice("Visual clássico %d/9 equipado" % (skin_id + 1))
 
 func _tint_model() -> void:
 	var tint: Color = SKIN_TINTS[skin_id]
@@ -158,27 +198,8 @@ func _find_animation_player(node: Node) -> AnimationPlayer:
 	return null
 
 func _play_animation(mode: String) -> void:
-	if not is_instance_valid(animation_player):
-		return
-	var tags: Array[String] = []
-	match mode:
-		"idle": tags = ["idle", "stand"]
-		"walk": tags = ["walk"]
-		"run": tags = ["run", "sprint"]
-		"jump": tags = ["jump"]
-		"attack": tags = ["1h_ranged_shoot", "2h_ranged_shoot", "ranged_shoot"]
-		"reload": tags = ["1h_ranged_reload", "2h_ranged_reload", "ranged_reload"]
-		"emote0": tags = ["cheer"]
-		"emote1": tags = ["interact", "use_item"]
-		"emote2": tags = ["throw", "pickup"]
-		"death": tags = ["death", "die"]
-	for animation_name in animation_player.get_animation_list():
-		var key := animation_name.to_lower()
-		for tag in tags:
-			if key.contains(tag):
-				if animation_player.current_animation != animation_name:
-					animation_player.play(animation_name)
-				return
+	if is_instance_valid(model_root) and model_root.has_method("set_motion"):
+		model_root.set_motion(mode)
 
 func _make_fallback_character() -> void:
 	var visual := MeshInstance3D.new()
@@ -204,6 +225,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if event is InputEventKey and event.pressed and not event.echo:
+		if in_bus and event.keycode == KEY_SPACE:
+			get_parent().drop_player_from_bus()
+			return
 		if event.keycode == KEY_1: _select_weapon(0)
 		elif event.keycode == KEY_2: _select_weapon(1)
 		elif event.keycode == KEY_3: _select_weapon(2)
@@ -217,6 +241,9 @@ func _physics_process(delta: float) -> void:
 	emote_timer = maxf(0.0, emote_timer - delta)
 	reload_timer = maxf(0.0, reload_timer - delta)
 	attack_anim_timer = maxf(0.0, attack_anim_timer - delta)
+	if in_bus:
+		velocity = Vector3.ZERO
+		return
 	if reload_timer == 0.0 and ammo < magazine_capacity and reserve_ammo > 0:
 		var needed: int = magazine_capacity - ammo
 		var loaded: int = mini(needed, reserve_ammo)
@@ -224,11 +251,24 @@ func _physics_process(delta: float) -> void:
 		reserve_ammo -= loaded
 		get_parent().show_notice("Recarregado  •  %d no pente" % ammo)
 	if not is_on_floor():
-		velocity.y -= gravity * delta
+		if gliding:
+			velocity.y = maxf(velocity.y - 3.2 * delta, -6.0)
+		else:
+			velocity.y -= gravity * delta
 	else:
 		velocity.y = 0.0
+		if gliding:
+			gliding = false
+			if is_instance_valid(glider_root):
+				glider_root.queue_free()
+				glider_root = null
+			get_parent().show_notice("POUSOU! Encontre armas e sobreviva.")
 	if Input.is_action_just_pressed("jump") and is_on_floor() and emote_timer <= 0.0:
 		velocity.y = 8.4
+		gliding = false
+		if is_instance_valid(glider_root):
+			glider_root.queue_free()
+			glider_root = null
 		_play_animation("jump")
 	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (transform.basis * Vector3(input_vector.x, 0, input_vector.y)).normalized()
@@ -261,10 +301,15 @@ func _physics_process(delta: float) -> void:
 		else:
 			get_parent().show_notice("Materiais insuficientes. Abra baús para conseguir mais.")
 	if Input.is_action_just_pressed("interact"):
-		get_parent().open_chest()
+		if not get_parent().collect_nearby_loot():
+			get_parent().open_chest()
 	if global_position.y < -12.0:
 		health -= 35.0
-		global_position = Vector3(0, 1.0, 0)
+		global_position = Vector3(0, 4.0, 0)
+		gliding = false
+		if is_instance_valid(glider_root):
+			glider_root.queue_free()
+			glider_root = null
 
 func _update_animation(moving: bool, sprinting: bool, delta: float) -> void:
 	if emote_timer > 0.0:

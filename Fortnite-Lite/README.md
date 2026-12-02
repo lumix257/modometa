@@ -1,52 +1,52 @@
-# Fortnite Lite
+# Fortnite Lite — Chapter 1 inspired
 
-Projeto fan-made original de battle royale em 3D, feito em Godot 4.4 com Compatibility Renderer. Não é um produto oficial da Epic Games e não usa arquivos proprietários do Fortnite.
+Projeto fan-made de battle royale offline, em Godot 4.4, com foco em PCs de entrada e partidas solo contra bots. A direção visual e os pontos de interesse são inspirados no Fortnite clássico / Capítulo 1; não é um produto oficial da Epic Games.
 
-## O que já está implementado nesta build
+## O que esta versão implementa
 
-- Mundo com **7 ilhas**, oceano, praias, pontes, vila central, pontos de interesse e vegetação.
-- Personagem em terceira pessoa com cinco modelos 3D rigados CC0 e **nove aparências** (modelos + variações de cor).
-- Animações importadas do esqueleto: idle, caminhada, corrida, pulo, disparo, recarga, comemoração, interação, arremesso e morte (dependendo do clipe disponível no personagem).
-- 12 bots com patrulha, perseguição, movimentação, ataque com linha de visão e estados de morte.
-- Rifle, shotgun e SMG com dano/alcance/ritmo distintos, mira, pente, munição reserva, recarga e feedback visual/sonoro.
-- Baús espalhados pelas ilhas com munição, vida e materiais.
-- Construção de paredes, pisos e rampas com limite e custo de materiais.
-- Tempestade que fecha durante uma partida de até 20 minutos.
-- Menu inicial, pausa, HUD, mira central, contagem de eliminações e tela de vitória/eliminação.
-- Efeitos de disparo, construção, baú e impacto gerados proceduralmente, sem depender de áudio protegido.
+- Ilha contínua com terreno procedural, oceano, estradas e localidades inspiradas em Tilted Towers, Pleasant Park, Retail Row, Dusty Depot, Salty Springs, Greasy Grove, Tomato Town, Lonely Lodge, Wailing Woods e Loot Lake.
+- Entrada por um ônibus aéreo, salto com planador e pouso.
+- 12 bots com patrulha, perseguição e combate.
+- Personagem low-poly original, 9 paletas de visual e animação procedural leve.
+- Rifle, shotgun e SMG, mira, pente, reserva de munição e recarga.
+- Baús que geram loot coletável: munição, escudo, cura, materiais e armas.
+- Construção de parede, piso e rampa; tempestade; HUD de eliminações, vida, escudo e munição.
+- Menu inicial, seleção rápida de aparência, pausa, vitória e eliminação.
+- Efeitos sonoros sintetizados e modelos procedurais para reduzir o tamanho do pacote.
 
 ## Controles
 
 | Tecla / botão | Ação |
 |---|---|
-| WASD | Mover |
+| WASD | Mover / direcionar planador |
 | Mouse | Olhar |
+| Espaço | Saltar do ônibus / pular |
 | Clique esquerdo | Atirar |
 | Clique direito | Mirar |
 | Shift | Correr |
 | Ctrl | Agachar |
-| Espaço | Pular |
 | 1 / 2 / 3 | Rifle / Shotgun / SMG |
 | R | Recarregar |
 | Q | Construir |
 | Z | Trocar parede / piso / rampa |
-| E | Abrir baú próximo |
-| G | Próximo emote |
+| E | Abrir baú / coletar loot |
+| G | Emote |
 | F1–F9 | Trocar aparência |
-| Esc | Pausar / liberar o cursor |
+| Esc | Pausar / liberar cursor |
 
-## Desempenho
+## Perfil de desempenho
 
-O projeto usa o renderer Compatibility, sem sombras dinâmicas, modelos low-poly, um mapa compacto e 12 bots. A configuração padrão é 1280×720. **30 FPS é a meta de projeto no Celeron N4000/UHD 600, não uma garantia**: o desempenho real depende da memória disponível, driver gráfico, resolução e efeitos do sistema.
+- Godot 4.4 Compatibility Renderer (OpenGL).
+- Sem sombras dinâmicas ou pós-processamento pesado.
+- Vegetação de cenário instanciada por MultiMesh.
+- Personagens e props procedurais leves.
+- O workflow rejeita qualquer AppImage acima de **800 MB**.
+- A meta é rodar em hardware de entrada; FPS real depende de driver, RAM e resolução. A meta não é uma garantia de 30 FPS no Celeron N4000/UHD 600.
 
-## Gerar AppImage
+## Compilar
 
-O workflow em .github/workflows/fortnite-lite.yml compila em GitHub Actions com templates oficiais do Godot e empacota Fortnite-Lite-x86_64.AppImage. O build pode ser baixado na aba Actions como artefato; a publicação de uma release é feita quando o workflow é iniciado manualmente.
+O workflow de build do Fortnite Lite importa, valida e exporta o projeto em GitHub Actions. Cada build é enviado como artefato "Fortnite-Lite-AppImage". Uma execução manual também publica uma GitHub Release quando configurada com uma tag.
 
-## Assets e licenças
+## Limitações honestas desta etapa
 
-Os modelos de personagens KayKit e os props de Quaternius foram selecionados de pacotes CC0 1.0. Créditos e avisos de licença estão em assets/ASSET_CREDITS.md e assets/ASSET_LICENSES.txt. Nenhum asset é extraído do Fortnite original.
-
-## Estado da versão
-
-Este repositório é um protótipo em desenvolvimento. Antes de chamar qualquer build de release estável, o AppImage precisa compilar e passar pelo teste automatizado de inicialização. Ainda não é uma reprodução integral de Fortnite: não há ônibus de batalha/paraquedas, inventário completo, sistema de loot por raridade, matchmaking ou multiplayer.
+Esta é uma recriação fan-made inspirada no Capítulo 1, não uma cópia 1:1 dos arquivos, mapa, personagens ou áudio da Epic. O mapa, personagens, ônibus, loot e efeitos desta build são gerados no próprio projeto. Ainda faltam veículos dirigíveis, animações avançadas, inventário completo por slots, áudio ambiental elaborado e reprodução fiel de todos os POIs/skins históricos.

@@ -37,7 +37,7 @@ var player: Variant
 var bots: Array = []
 var match_time := 1200.0
 var kills := 0
-var storm_radius := 132.0
+var storm_radius := 245.0
 var built := 0
 var match_started := false
 var match_ended := false
@@ -54,12 +54,18 @@ var menu_subtitle: Label
 var menu_button: Button
 var sfx_players: Dictionary = {}
 var storm_visual: MeshInstance3D
+var battle_bus: Node3D
+var bus_active := false
+var bus_elapsed := 0.0
+var player_dropped := false
+var shield_bar: ProgressBar
 
 func _ready() -> void:
 	randomize()
 	_make_world()
 	_spawn_player()
 	_spawn_bots(12)
+	_make_battle_bus()
 	_make_sfx()
 	_make_hud()
 	get_tree().paused = true
@@ -81,14 +87,19 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not match_started or match_ended:
 		return
+	if bus_active:
+		_update_battle_bus(delta)
 	match_time = maxf(0.0, match_time - delta)
-	storm_radius = maxf(18.0, 132.0 - (1200.0 - match_time) * 0.095)
+	storm_radius = maxf(34.0, 245.0 - (1200.0 - match_time) * 0.17)
 	if is_instance_valid(storm_visual):
-		storm_visual.scale = Vector3(storm_radius / 132.0, 1.0, storm_radius / 132.0)
-	if is_instance_valid(player):
+		storm_visual.scale = Vector3(storm_radius / 245.0, 1.0, storm_radius / 245.0)
+	if is_instance_valid(player) and not player.in_bus:
 		var player_distance := Vector2(player.global_position.x, player.global_position.z).length()
 		if player_distance > storm_radius:
-			player.health -= delta * 7.0
+			if player.shield > 0.0:
+				player.shield = maxf(0.0, player.shield - delta * 6.0)
+			else:
+				player.health -= delta * 7.0
 	for bot in bots:
 		if is_instance_valid(bot) and bot.health > 0.0:
 			var bot_distance := Vector2(bot.global_position.x, bot.global_position.z).length()
@@ -102,64 +113,27 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 func _make_world() -> void:
-	var world_env := WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.08, 0.30, 0.60)
-	sky_mat.sky_horizon_color = Color(0.54, 0.78, 0.90)
-	sky_mat.ground_bottom_color = Color(0.12, 0.22, 0.20)
-	sky_mat.ground_horizon_color = Color(0.50, 0.66, 0.58)
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.72, 0.82, 0.96)
-	env.ambient_light_energy = 0.8
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	world_env.environment = env
-	add_child(world_env)
-
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-48, -30, 0)
-	sun.light_energy = 1.1
-	sun.shadow_enabled = false
-	add_child(sun)
-
-	var water := MeshInstance3D.new()
-	var water_mesh := PlaneMesh.new()
-	water_mesh.size = Vector2(420, 420)
-	water.mesh = water_mesh
-	water.position.y = -3.6
-	var water_mat := StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.035, 0.31, 0.48)
-	water_mat.roughness = 0.24
-	water_mat.metallic = 0.08
-	water.material_override = water_mat
-	add_child(water)
+	var world := Node3D.new()
+	world.name = "ChapterOneIsland"
+	world.set_script(preload("res://scripts/classic_world.gd"))
+	add_child(world)
 
 	storm_visual = MeshInstance3D.new()
 	var storm_ring := TorusMesh.new()
-	storm_ring.inner_radius = 130.5
-	storm_ring.outer_radius = 132.0
-	storm_ring.rings = 128
+	storm_ring.inner_radius = 243.5
+	storm_ring.outer_radius = 245.0
+	storm_ring.rings = 144
 	storm_ring.ring_segments = 6
 	storm_visual.mesh = storm_ring
-	storm_visual.position.y = 1.25
+	storm_visual.position.y = 1.4
 	var storm_mat := StandardMaterial3D.new()
 	storm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	storm_mat.albedo_color = Color(0.20, 0.62, 1.0, 0.88)
+	storm_mat.albedo_color = Color(0.16, 0.56, 1.0, 0.84)
 	storm_mat.emission_enabled = true
-	storm_mat.emission = Color(0.10, 0.38, 1.0)
+	storm_mat.emission = Color(0.08, 0.35, 1.0)
 	storm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	storm_visual.material_override = storm_mat
 	add_child(storm_visual)
-
-	for i in range(ISLAND_CENTERS.size()):
-		_make_island(i)
-	_make_bridges()
-	_make_pois()
-	_scatter_nature()
 	_scatter_chests()
 
 func _make_island(index: int) -> void:
@@ -320,14 +294,21 @@ func _spawn_asset(path: String, pos: Vector3, scale_value: float) -> Node3D:
 	return instance
 
 func _scatter_chests() -> void:
-	for i in range(ISLAND_CENTERS.size()):
-		var count := 4 if i == 0 else 3
-		for j in range(count):
-			var center: Vector2 = ISLAND_CENTERS[i]
+	var locations := [
+		Vector3(-145, 0, -132), Vector3(145, 0, 116), Vector3(92, 0, -42),
+		Vector3(-95, 0, 124), Vector3(-210, 0, 65), Vector3(28, 0, 190),
+		Vector3(213, 0, 38), Vector3(205, 0, -166), Vector3(12, 0, -18),
+		Vector3(-82, 0, -8), Vector3(170, 0, -148), Vector3(-160, 0, 150)
+	]
+	var world: Variant = get_node("ChapterOneIsland")
+	for center in locations:
+		for j in range(3):
 			var angle := randf() * TAU
-			var distance := randf_range(5.0, ISLAND_RADII[i] * 0.68)
-			var pos := Vector3(center.x + cos(angle) * distance, 0.74, center.y + sin(angle) * distance)
-			_make_chest(pos, randf() < 0.22)
+			var distance := randf_range(4.0, 18.0)
+			var x := center.x + cos(angle) * distance
+			var z := center.z + sin(angle) * distance
+			var pos := Vector3(x, world.height_at(x, z) + 0.3, z)
+			_make_chest(pos, randf() < 0.24)
 
 func _make_chest(pos: Vector3, rare: bool) -> void:
 	var chest := StaticBody3D.new()
@@ -384,24 +365,108 @@ func _spawn_player() -> void:
 	player = CharacterBody3D.new()
 	player.name = "Player"
 	player.set_script(PLAYER_SCRIPT)
-	player.position = Vector3(0, 0.75, 0)
+	player.position = Vector3(-270, 95, -188)
 	player.skin_id = 0
+	player.in_bus = true
 	add_child(player)
 
 func _spawn_bots(amount: int) -> void:
+	var world: Variant = get_node("ChapterOneIsland")
+	var spawn_points := [
+		Vector2(-142, -128), Vector2(145, 115), Vector2(92, -42),
+		Vector2(-95, 124), Vector2(-210, 65), Vector2(28, 190),
+		Vector2(213, 38), Vector2(205, -166), Vector2(12, -18),
+		Vector2(-175, -125), Vector2(130, 95), Vector2(-82, -8)
+	]
 	for i in range(amount):
-		var island := 0
-		var center: Vector2 = ISLAND_CENTERS[island]
-		var angle := TAU * float(i) / float(amount) + randf_range(-0.16, 0.16)
-		var distance := randf_range(22.0, 37.0)
+		var point: Vector2 = spawn_points[i % spawn_points.size()]
+		var offset := Vector2(randf_range(-17.0, 17.0), randf_range(-17.0, 17.0))
+		var x := point.x + offset.x
+		var z := point.y + offset.y
 		var bot: Variant = CharacterBody3D.new()
 		bot.name = "Bot_%02d" % (i + 1)
 		bot.set_script(BOT_SCRIPT)
-		bot.position = Vector3(center.x + cos(angle) * distance, 0.75, center.y + sin(angle) * distance)
+		bot.position = Vector3(x, world.height_at(x, z) + 1.0, z)
 		bot.skin_id = randi_range(0, 8)
 		add_child(bot)
 		bot.target = player
 		bots.append(bot)
+
+func _make_battle_bus() -> void:
+	battle_bus = Node3D.new()
+	battle_bus.name = "BattleBus"
+	battle_bus.position = Vector3(-270, 95, -188)
+	add_child(battle_bus)
+	_bus_box(battle_bus, Vector3(0, 0, 0), Vector3(4.3, 2.0, 7.2), Color("#277fc2"))
+	_bus_box(battle_bus, Vector3(0, 1.0, -1.7), Vector3(4.0, 0.85, 3.0), Color("#318fd0"))
+	_bus_box(battle_bus, Vector3(0, 0.25, -3.55), Vector3(3.6, 1.45, 0.18), Color("#8bd5ee"))
+	_bus_box(battle_bus, Vector3(0, 0.1, 3.55), Vector3(4.0, 1.45, 0.18), Color("#8bd5ee"))
+	for side in [-1.0, 1.0]:
+		for axle in [-2.25, 2.25]:
+			var wheel := MeshInstance3D.new()
+			var wheel_mesh := CylinderMesh.new()
+			wheel_mesh.top_radius = 0.56
+			wheel_mesh.bottom_radius = 0.56
+			wheel_mesh.height = 0.32
+			wheel.mesh = wheel_mesh
+			wheel.position = Vector3(side * 2.12, -0.8, axle)
+			wheel.rotation.z = deg_to_rad(90)
+			var rubber := StandardMaterial3D.new()
+			rubber.albedo_color = Color("#20252c")
+			wheel.material_override = rubber
+			battle_bus.add_child(wheel)
+	var balloon := MeshInstance3D.new()
+	var balloon_mesh := SphereMesh.new()
+	balloon_mesh.radius = 3.4
+	balloon_mesh.height = 6.2
+	balloon_mesh.radial_segments = 12
+	balloon_mesh.rings = 8
+	balloon.mesh = balloon_mesh
+	balloon.position = Vector3(0, 7.3, 0.2)
+	var balloon_mat := StandardMaterial3D.new()
+	balloon_mat.albedo_color = Color("#e6c94f")
+	balloon_mat.roughness = 0.76
+	balloon.material_override = balloon_mat
+	battle_bus.add_child(balloon)
+	_bus_box(battle_bus, Vector3(-1.4, 3.6, 0.2), Vector3(0.12, 4.4, 0.12), Color("#4e5967"))
+	_bus_box(battle_bus, Vector3(1.4, 3.6, 0.2), Vector3(0.12, 4.4, 0.12), Color("#4e5967"))
+
+func _bus_box(parent: Node3D, pos: Vector3, size: Vector3, color: Color) -> void:
+	var visual := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	visual.mesh = mesh
+	visual.position = pos
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.72
+	visual.material_override = material
+	parent.add_child(visual)
+
+func _update_battle_bus(delta: float) -> void:
+	bus_elapsed += delta
+	var progress := clampf(bus_elapsed / 18.0, 0.0, 1.0)
+	var start := Vector3(-270, 95, -188)
+	var finish := Vector3(270, 95, 188)
+	battle_bus.position = start.lerp(finish, progress)
+	battle_bus.rotation.y = -0.96
+	if is_instance_valid(player) and player.in_bus:
+		player.global_position = battle_bus.global_position + Vector3(2.25, -1.1, 0)
+		if bus_elapsed > 2.5:
+			show_notice("ÔNIBUS DE BATALHA  •  ESPAÇO PARA SALTAR")
+	if progress >= 1.0 and not player_dropped:
+		drop_player_from_bus()
+
+func drop_player_from_bus() -> void:
+	if not bus_active or player_dropped or not is_instance_valid(player):
+		return
+	bus_active = false
+	player_dropped = true
+	var drop_position := player.global_position + Vector3(0, -2.0, 0)
+	player.begin_glide(drop_position)
+	show_notice("SALTE!  •  WASD PARA DIRECIONAR O PARAQUEDAS")
+	if is_instance_valid(battle_bus):
+		battle_bus.queue_free()
 
 func _make_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -422,16 +487,23 @@ func _make_hud() -> void:
 	layer.add_child(hud_timer)
 
 	health_bar = ProgressBar.new()
-	health_bar.position = Vector2(22, 650)
-	health_bar.size = Vector2(250, 18)
+	health_bar.position = Vector2(22, 660)
+	health_bar.size = Vector2(250, 15)
 	health_bar.min_value = 0
 	health_bar.max_value = 100
 	health_bar.value = 100
 	health_bar.show_percentage = false
 	layer.add_child(health_bar)
+	shield_bar = ProgressBar.new()
+	shield_bar.position = Vector2(22, 638)
+	shield_bar.size = Vector2(250, 14)
+	shield_bar.min_value = 0
+	shield_bar.max_value = 100
+	shield_bar.show_percentage = false
+	layer.add_child(shield_bar)
 
 	hud_health = Label.new()
-	hud_health.position = Vector2(22, 620)
+	hud_health.position = Vector2(22, 608)
 	hud_health.add_theme_font_size_override("font_size", 18)
 	hud_health.add_theme_color_override("font_color", Color(0.70, 1.0, 0.74))
 	layer.add_child(hud_health)
@@ -460,14 +532,14 @@ func _make_hud() -> void:
 		layer.add_child(bar)
 
 	menu_overlay = ColorRect.new()
-	menu_overlay.color = Color(0.02, 0.05, 0.10, 0.86)
+	menu_overlay.color = Color(0.02, 0.05, 0.10, 0.48)
 	menu_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(menu_overlay)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu_overlay.add_child(center)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560, 400)
+	panel.custom_minimum_size = Vector2(620, 430)
 	var panel_style := StyleBoxFlat.new()
 	panel_style.bg_color = Color(0.04, 0.09, 0.16, 0.96)
 	panel_style.border_color = Color(0.18, 0.72, 0.95, 0.9)
@@ -489,29 +561,43 @@ func _make_hud() -> void:
 	menu_title.add_theme_color_override("font_color", Color(0.48, 0.84, 1.0))
 	column.add_child(menu_title)
 	menu_subtitle = Label.new()
-	menu_subtitle.text = "7 ILHAS  •  12 RIVAIS  •  BATTLE ROYALE SOLO"
+	menu_subtitle.text = "CAPÍTULO 1  •  ILHA CLÁSSICA  •  12 BOTS"
 	menu_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu_subtitle.add_theme_font_size_override("font_size", 16)
 	menu_subtitle.add_theme_color_override("font_color", Color(0.84, 0.9, 1.0))
 	column.add_child(menu_subtitle)
 	var controls := Label.new()
-	controls.text = "WASD mover     SHIFT correr     ESPAÇO pular\nClique atirar     1/2/3 trocar arma     Q construir\nE abrir baú     F1–F9 trocar visual     G emote     ESC pausar"
+	controls.text = "WASD MOVER     SHIFT CORRER     ESPAÇO SALTAR DO ÔNIBUS\nCLIQUE ATIRAR     1/2/3 ARMAS     Q CONSTRUIR     R RECARREGAR\nE ABRIR BAÚ/COLETAR     F1–F9 VISUAIS     G EMOTE     ESC PAUSAR"
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_font_size_override("font_size", 15)
 	controls.add_theme_color_override("font_color", Color(0.72, 0.8, 0.88))
 	column.add_child(controls)
+	var skin_row := HBoxContainer.new()
+	skin_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	skin_row.add_theme_constant_override("separation", 10)
+	for i in range(3):
+		var skin_button := Button.new()
+		skin_button.text = ["RECRUTA", "BATEDOR", "COMBATENTE"][i]
+		skin_button.custom_minimum_size = Vector2(145, 36)
+		skin_button.pressed.connect(_select_menu_skin.bind(i * 3))
+		skin_row.add_child(skin_button)
+	column.add_child(skin_row)
 	menu_button = Button.new()
-	menu_button.text = "INICIAR PARTIDA"
+	menu_button.text = "ENTRAR NO ÔNIBUS DE BATALHA"
 	menu_button.custom_minimum_size = Vector2(0, 54)
 	menu_button.add_theme_font_size_override("font_size", 22)
 	menu_button.pressed.connect(_on_menu_button)
 	column.add_child(menu_button)
 	var footer := Label.new()
-	footer.text = "Protótipo original • Recursos CC0 • Meta: 720p / 30 FPS"
+	footer.text = "ILHA CLÁSSICA • SOLO VS BOTS • PERFIL LEVE PARA PC FRACO"
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	footer.add_theme_font_size_override("font_size", 13)
 	footer.add_theme_color_override("font_color", Color(0.55, 0.65, 0.75))
 	column.add_child(footer)
+
+func _select_menu_skin(index: int) -> void:
+	if is_instance_valid(player):
+		player.set_skin(index)
 
 func _on_menu_button() -> void:
 	if match_ended:
@@ -525,7 +611,11 @@ func _on_menu_button() -> void:
 		menu_overlay.hide()
 		get_tree().paused = false
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		hud_notice.text = "A partida começou! Encontre armas e abra os baús."
+		bus_active = true
+		bus_elapsed = 0.0
+		player_dropped = false
+		player.in_bus = true
+		hud_notice.text = "O ÔNIBUS DE BATALHA ESTÁ DECOLANDO..."
 
 func _toggle_pause() -> void:
 	if get_tree().paused:
@@ -570,7 +660,8 @@ func _update_hud() -> void:
 	hud_timer.text = "%02d:%02d" % [minutes, seconds]
 	if is_instance_valid(player):
 		health_bar.value = clampf(player.health, 0.0, 100.0)
-		hud_health.text = "VIDA  %03d" % int(maxf(0, player.health))
+		shield_bar.value = clampf(player.shield, 0.0, 100.0)
+		hud_health.text = "VIDA  %03d     ESCUDO  %03d" % [int(maxf(0, player.health)), int(maxf(0, player.shield))]
 		hud_ammo.text = "%s     %02d / %02d" % [player.weapon_name(), player.ammo, player.reserve_ammo]
 
 func place_build(pos: Vector3) -> void:
@@ -618,7 +709,7 @@ func cycle_build_kind() -> void:
 
 func open_chest() -> void:
 	var nearest: Node3D = null
-	var nearest_distance := 4.2
+	var nearest_distance := 4.8
 	for chest in get_tree().get_nodes_in_group("chests"):
 		if not is_instance_valid(chest):
 			continue
@@ -627,14 +718,106 @@ func open_chest() -> void:
 			nearest_distance = distance
 			nearest = chest
 	if nearest:
+		var drop := nearest.global_position + Vector3(0, 0.8, 0)
 		nearest.queue_free()
-		player.reserve_ammo += 24
-		player.health = minf(100.0, player.health + 14.0)
-		player.materials += 15
 		play_sfx("chest")
-		hud_notice.text = "BAÚ ABERTO  •  +24 munição  +14 vida  +15 materiais"
+		var drops := ["ammo", "shield", "materials", "medkit", "weapon"]
+		for i in range(3):
+			var kind: String = drops[randi_range(0, drops.size() - 1)]
+			var amount := 24
+			if kind == "weapon":
+				amount = randi_range(0, 2)
+			elif kind == "shield":
+				amount = 25
+			elif kind == "medkit":
+				amount = 30
+			elif kind == "materials":
+				amount = 20
+			_spawn_loot(drop + Vector3(randf_range(-1.6, 1.6), 0.0, randf_range(-1.6, 1.6)), kind, amount)
+		hud_notice.text = "BAÚ ABERTO! Colete o loot com E."
 	else:
 		hud_notice.text = "Chegue mais perto de um baú."
+
+func _spawn_loot(pos: Vector3, kind: String, amount: int) -> void:
+	var item := Node3D.new()
+	item.name = "Loot_" + kind
+	item.add_to_group("loot")
+	item.position = pos
+	item.set_meta("kind", kind)
+	item.set_meta("amount", amount)
+	var colors := {
+		"ammo": Color("#d9c44a"),
+		"shield": Color("#328de0"),
+		"medkit": Color("#d94c43"),
+		"materials": Color("#b27b45"),
+		"weapon": [Color("#87939d"), Color("#42a66a"), Color("#3988d4")][amount % 3]
+	}
+	var visual := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.58, 0.58, 0.58)
+	visual.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.albedo_color = colors[kind]
+	material.metallic = 0.16
+	material.roughness = 0.4
+	visual.material_override = material
+	item.add_child(visual)
+	var ring := MeshInstance3D.new()
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.42
+	ring_mesh.outer_radius = 0.48
+	ring.mesh = ring_mesh
+	ring.rotation.x = deg_to_rad(90)
+	ring.position.y = -0.18
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.albedo_color = colors[kind]
+	ring.material_override = ring_mat
+	item.add_child(ring)
+	var label := Label3D.new()
+	label.text = kind.to_upper()
+	label.position.y = 0.72
+	label.font_size = 24
+	label.outline_size = 5
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	item.add_child(label)
+	add_child(item)
+
+func collect_nearby_loot() -> bool:
+	var nearest: Node3D = null
+	var nearest_distance := 4.5
+	for item in get_tree().get_nodes_in_group("loot"):
+		if not is_instance_valid(item):
+			continue
+		var distance: float = player.global_position.distance_to(item.global_position)
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest = item
+	if nearest == null:
+		return false
+	var kind: String = nearest.get_meta("kind")
+	var amount: int = nearest.get_meta("amount")
+	match kind:
+		"ammo":
+			player.reserve_ammo += amount
+			show_notice("+%d munição" % amount)
+		"shield":
+			player.shield = minf(100.0, player.shield + amount)
+			show_notice("+%d de escudo" % amount)
+		"medkit":
+			player.health = minf(100.0, player.health + amount)
+			show_notice("+%d de vida" % amount)
+		"materials":
+			player.materials += amount
+			show_notice("+%d materiais" % amount)
+		"weapon":
+			player.weapon_index = amount % 3
+			player.ammo = player.magazine_capacity
+			player.reserve_ammo += 30
+			show_notice("Arma encontrada: " + player.weapon_name())
+	nearest.queue_free()
+	play_sfx("pickup")
+	return true
 
 func register_kill() -> void:
 	kills += 1
