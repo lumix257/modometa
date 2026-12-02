@@ -1,84 +1,315 @@
 extends CharacterBody3D
 
+const CHARACTER_SCENES := [
+	"res://assets/char_knight.glb",
+	"res://assets/char_barbarian.glb",
+	"res://assets/char_mage.glb",
+	"res://assets/char_rogue.glb",
+	"res://assets/char_rogue_hooded.glb"
+]
+const SKIN_TINTS := [
+	Color(1.0, 1.0, 1.0), Color(0.72, 0.92, 1.0), Color(1.0, 0.78, 0.64),
+	Color(0.75, 1.0, 0.76), Color(1.0, 0.92, 0.58), Color(0.88, 0.78, 1.0),
+	Color(0.58, 0.82, 1.0), Color(1.0, 0.64, 0.68), Color(0.82, 0.86, 0.92)
+]
+const WEAPON_NAMES := ["RIFLE", "SHOTGUN", "SMG"]
+const WEAPON_DAMAGE := [34.0, 78.0, 17.0]
+const WEAPON_INTERVAL := [0.19, 0.72, 0.085]
+const WEAPON_RANGE := [105.0, 48.0, 74.0]
+
 var speed := 8.0
 var health := 100.0
-var ammo := 90
+var ammo := 120
+var materials := 60
 var gravity := 22.0
+var skin_id := 0
+var weapon_index := 0
 var camera_pivot: Node3D
 var camera: Camera3D
+var model_root: Node3D
+var animation_player: AnimationPlayer
+var weapon_root: Node3D
 var shot_cooldown := 0.0
 var build_cooldown := 0.0
+var emote_timer := 0.0
+var emote_index := 0
+var emote_phase := 0.0
+var is_crouching := false
+var is_aiming := false
 
-func _ready():
+func _ready() -> void:
 	add_to_group("player")
-	var capsule = CapsuleMesh.new()
-	capsule.radius = 0.48
-	capsule.height = 1.9
-	var visual = MeshInstance3D.new()
-	visual.mesh = capsule
-	var mat = StandardMaterial3D.new()
-	mat.albedo_color = Color(0.12,0.52,0.92)
-	visual.material_override = mat
-	visual.position.y = 1.0
-	add_child(visual)
-	var shape = CollisionShape3D.new()
-	var cs = CapsuleShape3D.new()
-	cs.radius = 0.48
-	cs.height = 1.9
-	shape.shape = cs
-	shape.position.y = 1.0
-	add_child(shape)
-	camera_pivot = Node3D.new()
-	camera_pivot.position.y = 1.55
-	add_child(camera_pivot)
-	camera = Camera3D.new()
-	camera.position = Vector3(0,2.2,6.8)
-	camera.rotation.x = deg_to_rad(-12)
-	camera.current = true
-	camera.fov = 75
-	camera_pivot.add_child(camera)
+	_make_collision()
+	_make_camera()
+	_make_weapon()
+	set_skin(skin_id)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
-func _unhandled_input(event):
+func _make_collision() -> void:
+	var collision := CollisionShape3D.new()
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.42
+	shape.height = 1.85
+	collision.shape = shape
+	collision.position.y = 0.93
+	add_child(collision)
+
+func _make_camera() -> void:
+	camera_pivot = Node3D.new()
+	camera_pivot.position.y = 1.48
+	add_child(camera_pivot)
+	camera = Camera3D.new()
+	camera.position = Vector3(0, 2.15, 6.8)
+	camera.rotation.x = deg_to_rad(-13.0)
+	camera.fov = 73.0
+	camera.current = true
+	camera_pivot.add_child(camera)
+
+func _make_weapon() -> void:
+	weapon_root = Node3D.new()
+	weapon_root.position = Vector3(0.43, 1.18, -0.62)
+	weapon_root.rotation_degrees = Vector3(-3, 4, 0)
+	add_child(weapon_root)
+	var gun_body := MeshInstance3D.new()
+	var body_mesh := BoxMesh.new()
+	body_mesh.size = Vector3(0.18, 0.18, 0.82)
+	gun_body.mesh = body_mesh
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color(0.095, 0.12, 0.15)
+	metal.metallic = 0.48
+	metal.roughness = 0.42
+	gun_body.material_override = metal
+	gun_body.position = Vector3(0, 0, -0.12)
+	weapon_root.add_child(gun_body)
+	var barrel := MeshInstance3D.new()
+	var barrel_mesh := CylinderMesh.new()
+	barrel_mesh.top_radius = 0.035
+	barrel_mesh.bottom_radius = 0.035
+	barrel_mesh.height = 0.48
+	barrel.mesh = barrel_mesh
+	barrel.rotation.x = deg_to_rad(90)
+	barrel.position = Vector3(0, 0.02, -0.62)
+	barrel.material_override = metal
+	weapon_root.add_child(barrel)
+	var grip := MeshInstance3D.new()
+	var grip_mesh := BoxMesh.new()
+	grip_mesh.size = Vector3(0.13, 0.28, 0.15)
+	grip.mesh = grip_mesh
+	grip.position = Vector3(0, -0.18, 0.05)
+	grip.material_override = metal
+	weapon_root.add_child(grip)
+	var accent := MeshInstance3D.new()
+	var accent_mesh := BoxMesh.new()
+	accent_mesh.size = Vector3(0.185, 0.055, 0.22)
+	accent.mesh = accent_mesh
+	accent.position = Vector3(0, 0.105, -0.15)
+	var accent_mat := StandardMaterial3D.new()
+	accent_mat.albedo_color = Color(0.95, 0.54, 0.14)
+	accent.material_override = accent_mat
+	weapon_root.add_child(accent)
+
+func set_skin(index: int) -> void:
+	skin_id = clampi(index, 0, 8)
+	if is_instance_valid(model_root):
+		model_root.queue_free()
+		model_root = null
+		animation_player = null
+	var path: String = CHARACTER_SCENES[skin_id % CHARACTER_SCENES.size()]
+	var packed := load(path) as PackedScene
+	if packed:
+		model_root = packed.instantiate() as Node3D
+	if model_root:
+		model_root.name = "CharacterVisual"
+		model_root.scale = Vector3.ONE * 0.98
+		add_child(model_root)
+		_tint_model()
+		animation_player = _find_animation_player(model_root)
+		_play_animation("idle")
+	else:
+		_make_fallback_character()
+	var notice := "Visual %d/9 equipado" % (skin_id + 1)
+	if get_parent() and get_parent().has_method("show_notice"):
+		get_parent().show_notice(notice)
+
+func _tint_model() -> void:
+	var tint: Color = SKIN_TINTS[skin_id]
+	for item in model_root.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := item as MeshInstance3D
+		if mesh_instance.mesh == null:
+			continue
+		for surface in range(mesh_instance.mesh.get_surface_count()):
+			var original := mesh_instance.get_active_material(surface)
+			if original is StandardMaterial3D:
+				var material := original.duplicate() as StandardMaterial3D
+				material.albedo_color = material.albedo_color * tint
+				mesh_instance.set_surface_override_material(surface, material)
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child in node.get_children():
+		var found := _find_animation_player(child)
+		if found:
+			return found
+	return null
+
+func _play_animation(mode: String) -> void:
+	if not is_instance_valid(animation_player):
+		return
+	var tags: Array[String] = []
+	match mode:
+		"idle": tags = ["idle", "stand"]
+		"walk": tags = ["walk"]
+		"run": tags = ["run", "sprint"]
+		"jump": tags = ["jump"]
+		"attack": tags = ["attack", "slash", "shoot"]
+		"emote": tags = ["dance", "cheer", "wave", "victory"]
+		"death": tags = ["death", "die"]
+	for animation_name in animation_player.get_animation_list():
+		var key := animation_name.to_lower()
+		for tag in tags:
+			if key.contains(tag):
+				if animation_player.current_animation != animation_name:
+					animation_player.play(animation_name)
+				return
+
+func _make_fallback_character() -> void:
+	var visual := MeshInstance3D.new()
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.43
+	capsule.height = 1.85
+	visual.mesh = capsule
+	var material := StandardMaterial3D.new()
+	material.albedo_color = SKIN_TINTS[skin_id]
+	visual.material_override = material
+	visual.position.y = 0.93
+	add_child(visual)
+	model_root = visual
+
+func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-event.relative.x * 0.003)
-		camera_pivot.rotate_x(-event.relative.y * 0.003)
-		camera_pivot.rotation.x = clampf(camera_pivot.rotation.x,deg_to_rad(-55),deg_to_rad(35))
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		camera_pivot.rotate_x(-event.relative.y * 0.0026)
+		camera_pivot.rotation.x = clampf(camera_pivot.rotation.x, deg_to_rad(-50), deg_to_rad(28))
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			is_aiming = event.pressed
+		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_1: _select_weapon(0)
+		elif event.keycode == KEY_2: _select_weapon(1)
+		elif event.keycode == KEY_3: _select_weapon(2)
+		elif event.keycode == KEY_G: _play_emote()
+		elif event.keycode == KEY_Z: get_parent().cycle_build_kind()
 
-func _physics_process(delta):
-	shot_cooldown = maxf(0,shot_cooldown-delta)
-	build_cooldown = maxf(0,build_cooldown-delta)
-	if not is_on_floor(): velocity.y -= gravity*delta
-	else: velocity.y = 0
-	if Input.is_action_just_pressed("jump") and is_on_floor(): velocity.y = 8.5
-	var input = Input.get_vector("move_left","move_right","move_forward","move_back")
-	var direction = (transform.basis * Vector3(input.x,0,input.y)).normalized()
-	velocity.x = direction.x*speed
-	velocity.z = direction.z*speed
+func _physics_process(delta: float) -> void:
+	shot_cooldown = maxf(0.0, shot_cooldown - delta)
+	build_cooldown = maxf(0.0, build_cooldown - delta)
+	emote_timer = maxf(0.0, emote_timer - delta)
+	if not is_on_floor():
+		velocity.y -= gravity * delta
+	else:
+		velocity.y = 0.0
+	if Input.is_action_just_pressed("jump") and is_on_floor() and emote_timer <= 0.0:
+		velocity.y = 8.4
+		_play_animation("jump")
+	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var direction := (transform.basis * Vector3(input_vector.x, 0, input_vector.y)).normalized()
+	var sprinting := Input.is_key_pressed(KEY_SHIFT) and input_vector.length() > 0.1
+	is_crouching = Input.is_key_pressed(KEY_CTRL)
+	var move_speed := speed
+	if sprinting: move_speed *= 1.42
+	if is_crouching: move_speed *= 0.48
+	if is_aiming: move_speed *= 0.72
+	if emote_timer > 0.0:
+		move_speed = 0.0
+		velocity.x = move_toward(velocity.x, 0.0, speed * 8.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, speed * 8.0 * delta)
+	else:
+		velocity.x = direction.x * move_speed
+		velocity.z = direction.z * move_speed
 	move_and_slide()
-	if Input.is_action_pressed("fire") and shot_cooldown <= 0:
-		_shoot()
-		shot_cooldown = 0.22
-	if Input.is_action_just_pressed("build") and build_cooldown <= 0:
-		get_parent().place_build(global_position - transform.basis.z*3.2)
-		build_cooldown = 0.4
-	if Input.is_key_pressed(KEY_E):
-		get_parent().open_chest()
+	camera.fov = lerpf(camera.fov, 56.0 if is_aiming else 73.0, delta * 9.0)
+	camera_pivot.position.y = lerpf(camera_pivot.position.y, 1.18 if is_crouching else 1.48, delta * 10.0)
+	_update_animation(input_vector.length() > 0.1, sprinting, delta)
 
-func _shoot():
-	if ammo <= 0: return
+	if Input.is_action_pressed("fire") and shot_cooldown <= 0.0 and emote_timer <= 0.0:
+		_shoot()
+		shot_cooldown = WEAPON_INTERVAL[weapon_index]
+	if Input.is_action_just_pressed("build") and build_cooldown <= 0.0:
+		if materials >= 10:
+			materials -= 10
+			get_parent().place_build(global_position - transform.basis.z * 3.2 + Vector3(0, 1.5, 0))
+			build_cooldown = 0.35
+		else:
+			get_parent().show_notice("Materiais insuficientes. Abra baús para conseguir mais.")
+	if Input.is_action_just_pressed("interact"):
+		get_parent().open_chest()
+	if global_position.y < -12.0:
+		health -= 35.0
+		global_position = Vector3(0, 1.0, 0)
+
+func _update_animation(moving: bool, sprinting: bool, delta: float) -> void:
+	if emote_timer > 0.0:
+		emote_phase += delta
+		if is_instance_valid(model_root):
+			model_root.position.y = sin(emote_phase * 8.0) * 0.13
+			if emote_index == 0:
+				model_root.rotation.y = sin(emote_phase * 3.0) * 0.75
+			elif emote_index == 1:
+				model_root.rotation.y += delta * 2.8
+			else:
+				model_root.rotation.z = sin(emote_phase * 6.0) * 0.28
+		_play_animation("emote")
+		return
+	if is_instance_valid(model_root):
+		model_root.position.y = move_toward(model_root.position.y, 0.0, delta * 1.8)
+		model_root.rotation.z = move_toward(model_root.rotation.z, 0.0, delta * 2.0)
+		model_root.rotation.y = move_toward(model_root.rotation.y, 0.0, delta * 2.0)
+	if moving:
+		_play_animation("run" if sprinting else "walk")
+	else:
+		_play_animation("idle")
+
+func _play_emote() -> void:
+	emote_index = (emote_index + 1) % 3
+	emote_timer = 4.5
+	emote_phase = 0.0
+	if is_instance_valid(model_root):
+		model_root.position.y = 0.0
+		model_root.rotation = Vector3.ZERO
+	_play_animation("emote")
+	get_parent().show_notice(["DANÇA: VITÓRIA", "DANÇA: GIRO", "DANÇA: ROBÔ"][emote_index])
+
+func _select_weapon(index: int) -> void:
+	weapon_index = clampi(index, 0, 2)
+	get_parent().show_notice("Arma equipada: " + weapon_name())
+
+func weapon_name() -> String:
+	return WEAPON_NAMES[weapon_index]
+
+func _shoot() -> void:
+	if ammo <= 0:
+		get_parent().show_notice("Sem munição! Procure um baú.")
+		return
 	ammo -= 1
-	var from = camera.global_position
-	var to = from - camera.global_transform.basis.z*90
-	var query = PhysicsRayQueryParameters3D.create(from,to)
+	var origin := camera.global_position
+	var direction := -camera.global_transform.basis.z
+	var target_point := origin + direction * WEAPON_RANGE[weapon_index]
+	var query := PhysicsRayQueryParameters3D.create(origin, target_point)
 	query.exclude = [get_rid()]
-	var hit = get_world_3d().direct_space_state.intersect_ray(query)
-	if hit and hit.collider.is_in_group("bots"):
-		hit.collider.health -= 34
-		if hit.collider.health <= 0 and not hit.collider.dead:
-			hit.collider.dead = true
-			get_parent().register_kill()
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit:
+		target_point = hit.position
+		if hit.collider.is_in_group("bots") and not hit.collider.dead:
+			var damage := WEAPON_DAMAGE[weapon_index]
+			if weapon_index == 1:
+				damage *= randf_range(0.78, 1.16)
+			hit.collider.take_damage(damage)
+	get_parent().spawn_tracer(origin, target_point)
+	get_parent().play_sfx("gun")
+	var old_pos := weapon_root.position
+	var tween := create_tween()
+	tween.tween_property(weapon_root, "position", old_pos + Vector3(0, 0, 0.13), 0.035)
+	tween.tween_property(weapon_root, "position", old_pos, 0.09)
