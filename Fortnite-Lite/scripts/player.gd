@@ -10,6 +10,7 @@ var shot_cooldown := 0.0
 var build_cooldown := 0.0
 
 func _ready():
+	add_to_group("player")
 	var capsule = CapsuleMesh.new()
 	capsule.radius = 0.48
 	capsule.height = 1.9
@@ -45,6 +46,8 @@ func _unhandled_input(event):
 		camera_pivot.rotation.x = clampf(camera_pivot.rotation.x,deg_to_rad(-55),deg_to_rad(35))
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _physics_process(delta):
 	shot_cooldown = maxf(0,shot_cooldown-delta)
@@ -57,11 +60,14 @@ func _physics_process(delta):
 	velocity.x = direction.x*speed
 	velocity.z = direction.z*speed
 	move_and_slide()
-	if Input.is_action_pressed("fire") and shot_cooldown <= 0: _shoot(); shot_cooldown = 0.22
+	if Input.is_action_pressed("fire") and shot_cooldown <= 0:
+		_shoot()
+		shot_cooldown = 0.22
 	if Input.is_action_just_pressed("build") and build_cooldown <= 0:
-		get_parent().place_build(global_position - transform.basis.z*3.2); build_cooldown = 0.4
-	if Input.is_action_just_pressed("ui_accept"): pass
-	if Input.is_key_pressed(KEY_E): get_parent().open_chest()
+		get_parent().place_build(global_position - transform.basis.z*3.2)
+		build_cooldown = 0.4
+	if Input.is_key_pressed(KEY_E):
+		get_parent().open_chest()
 
 func _shoot():
 	if ammo <= 0: return
