@@ -1,0 +1,17 @@
+ASSET LICENSES — FORTNITE LITE (fan-made, not affiliated with Epic Games)
+
+KayKit — Medieval Hexagon Pack (1.0)
+Created/distributed by Kay Lousberg (www.kaylousberg.com).
+License: Creative Commons Zero (CC0 1.0).
+https://creativecommons.org/publicdomain/zero/1.0/
+This content is free to use in personal, educational and commercial projects.
+Credit to Kay Lousberg / www.kaylousberg.com is appreciated but not mandatory.
+
+Quaternius — Ultimate Stylized Nature (May 2022), Zombie Apocalypse Kit.
+Created/distributed by Quaternius (https://quaternius.com).
+License: Creative Commons Zero (CC0 1.0).
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Asset source collection: https://github.com/arcedav/fortnite-lite/tree/main/assets
+Only the CC0 model files and the license notices were reused. No source code from that project is included.
+Retrieved 2026-12-02.
