@@ -124,7 +124,7 @@ func _physics_process(delta: float) -> void:
 	think_timer -= delta
 	attack_timer = maxf(0.0, attack_timer - delta)
 	if think_timer <= 0.0:
-		think_timer = randf_range(0.45, 0.85)
+		think_timer = randf_range(0.40, 0.72)
 		mood = randi_range(0, 4)
 		if not is_instance_valid(target) or global_position.distance_to(target.global_position) > 42.0:
 			_choose_wander()
@@ -137,7 +137,7 @@ func _physics_process(delta: float) -> void:
 		var offset := target.global_position - global_position
 		offset.y = 0.0
 		target_distance = offset.length()
-		if target_distance < 43.0:
+		if target_distance < 145.0:
 			var toward := offset.normalized()
 			if target_distance > 14.0:
 				direction = toward
@@ -165,6 +165,9 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0.0, delta * 10.0)
 		_play_animation("idle")
 
+	if global_position.y < -10.0:
+		global_position = target.global_position + Vector3(randf_range(-16.0, 16.0), 4.0, randf_range(-16.0, 16.0)) if is_instance_valid(target) else Vector3.ZERO
+		velocity = Vector3.ZERO
 	if not is_on_floor():
 		velocity.y -= 22.0 * delta
 	else:
