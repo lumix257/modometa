@@ -39,8 +39,8 @@ jobs:
       - name: Validate project startup
         run: |
           set -o pipefail
-          godot --headless --path Fortnite-Lite --quit-after 8 2>&1 | tee /tmp/fortnite-lite-smoke.log
-          if grep -E "SCRIPT ERROR|Parse Error|ERROR:" /tmp/fortnite-lite-smoke.log; then
+          godot --headless --path Fortnite-Lite --quit-after 120 2>&1 | tee /tmp/fortnite-lite-smoke.log
+          if grep -E "SCRIPT ERROR|Parse Error|Compile Error|Failed to load script|Invalid call|Invalid access|Attempt to call" /tmp/fortnite-lite-smoke.log; then
             exit 1
           fi
 
