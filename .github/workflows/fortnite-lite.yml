@@ -41,6 +41,7 @@ jobs:
         run: godot --headless --editor --path Fortnite-Lite --quit
 
       - name: Validate project startup
+        shell: bash
         run: |
           set -o pipefail
           godot --headless --path Fortnite-Lite --quit-after 120 2>&1 | tee /tmp/fortnite-lite-smoke.log
