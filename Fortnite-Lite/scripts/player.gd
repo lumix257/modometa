@@ -277,7 +277,10 @@ func _update_animation(moving: bool, sprinting: bool, delta: float) -> void:
 				model_root.rotation.y += delta * 2.8
 			else:
 				model_root.rotation.z = sin(emote_phase * 6.0) * 0.28
-		_play_animation("emote")
+		_play_animation("emote%d" % emote_index)
+		return
+	if attack_anim_timer > 0.0:
+		_play_animation("attack")
 		return
 	if is_instance_valid(model_root):
 		model_root.position.y = move_toward(model_root.position.y, 0.0, delta * 1.8)
@@ -295,7 +298,7 @@ func _play_emote() -> void:
 	if is_instance_valid(model_root):
 		model_root.position.y = 0.0
 		model_root.rotation = Vector3.ZERO
-	_play_animation("emote")
+	_play_animation("emote%d" % emote_index)
 	get_parent().show_notice(["EMOTE: COMEMORAÇÃO", "EMOTE: SAUDAÇÃO", "EMOTE: ARREMESSO"][emote_index])
 
 func _reload() -> void:
