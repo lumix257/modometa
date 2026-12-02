@@ -28,6 +28,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install AppImage packaging dependencies
+        run: |
+          set -eux
+          apt-get update
+          apt-get install -y file squashfs-tools desktop-file-utils
+
       - name: Install official Godot export templates
         run: |
           set -eux
