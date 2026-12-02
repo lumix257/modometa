@@ -12,6 +12,10 @@ on:
       - "Fortnite-Lite/**"
       - ".github/workflows/fortnite-lite.yml"
 
+concurrency:
+  group: fortnite-lite-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
