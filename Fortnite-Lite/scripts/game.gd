@@ -33,8 +33,8 @@ const ISLAND_COLORS := [
 	Color(0.42, 0.55, 0.27)
 ]
 
-var player: CharacterBody3D
-var bots: Array[CharacterBody3D] = []
+var player: Variant
+var bots: Array = []
 var match_time := 1200.0
 var kills := 0
 var storm_radius := 132.0
@@ -394,7 +394,7 @@ func _spawn_bots(amount: int) -> void:
 		var center: Vector2 = ISLAND_CENTERS[island]
 		var angle := TAU * float(i) / float(amount) + randf_range(-0.16, 0.16)
 		var distance := randf_range(22.0, 37.0)
-		var bot := CharacterBody3D.new()
+		var bot: Variant = CharacterBody3D.new()
 		bot.name = "Bot_%02d" % (i + 1)
 		bot.set_script(BOT_SCRIPT)
 		bot.position = Vector3(center.x + cos(angle) * distance, 0.75, center.y + sin(angle) * distance)
