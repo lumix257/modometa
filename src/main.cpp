@@ -234,6 +234,80 @@ static float jumpLeadDistance(
     return clampf(speed * leadTime + 72.f + widthBonus, 210.f, 680.f);
 }
 
+
+struct RouteChoice {
+    bool jump = false;
+    float delay = -1.f;
+    float safeTime = 0.f;
+    bool survives = false;
+};
+
+static RouteChoice evaluateTapRoutes(
+    PlayerObject* player,
+    std::vector<HazardInfo> const& hazards,
+    float vx,
+    float initialVy,
+    bool grounded
+) {
+    RouteChoice best{};
+    if (!player || hazards.empty()) return best;
+
+    const float gravity = g_state.accelerationY < -250.f
+        ? clampf(g_state.accelerationY, -4200.f, -700.f)
+        : -1900.f;
+    const float jumpImpulse = 820.f;
+    const float halfW = std::max(10.f, player->getObjectRect().size.width * 0.42f);
+    const float halfH = std::max(10.f, player->getObjectRect().size.height * 0.42f);
+    const auto origin = player->getPosition();
+    constexpr float dt = 1.f / 120.f;
+    constexpr float horizon = 1.35f;
+
+    // Candidate 0 is the current trajectory. The others test take-off at
+    // increasing delays. A candidate is scored by the distance it survives.
+    float bestScore = -1.f;
+    for (int candidate = -1; candidate <= 12; ++candidate) {
+        const float delay = candidate < 0 ? -1.f : candidate * 0.045f;
+        float x = origin.x;
+        float y = origin.y;
+        float vy = grounded ? 0.f : initialVy;
+        bool launched = false;
+        bool collided = false;
+        float safeTime = 0.f;
+
+        for (float t = 0.f; t <= horizon; t += dt) {
+            if (candidate >= 0 && !launched && t >= delay && (grounded || player->m_isBird)) {
+                vy = jumpImpulse;
+                launched = true;
+            }
+            x += vx * dt;
+            vy += gravity * dt;
+            y += vy * dt;
+
+            const cocos2d::CCRect box(
+                x - halfW, y - halfH, halfW * 2.f, halfH * 2.f
+            );
+            for (auto const& hazard : hazards) {
+                if (hazard.rect.intersectsRect(box)) {
+                    collided = true;
+                    break;
+                }
+            }
+            if (collided) break;
+            safeTime = t;
+        }
+
+        const float score = safeTime + (collided ? 0.f : 10.f);
+        if (score > bestScore) {
+            bestScore = score;
+            best.jump = candidate >= 0 && launched;
+            best.delay = delay;
+            best.safeTime = safeTime;
+            best.survives = !collided;
+        }
+    }
+    return best;
+}
+
 static void pilotTick(PlayLayer* layer, float dt) {
     if (!layer || !layer->m_player1) return;
 
@@ -322,16 +396,16 @@ static void pilotTick(PlayLayer* layer, float dt) {
     const bool canClickNow = grounded || player->m_isBird;
     if (!canClickNow) return;
 
-    const float lead = jumpLeadDistance(player, hazards);
     const float gap = hazards.front().gap;
+    const auto route = evaluateTapRoutes(
+        player, hazards, horizontalSpeed(player), g_state.speedY, grounded
+    );
 
-    // Keep a generous late window: frame pacing can skip past the exact
-    // take-off threshold on mobile, but don't wait until deep overlap.
-    if (gap <= lead && gap >= -72.f) {
+    // Only trigger when the simulated jump survives farther than the
+    // no-input route. Re-evaluate every frame, so the chosen take-off time
+    // moves with the actual measured speed and level geometry.
+    if (route.jump && route.delay <= 0.035f && gap > -72.f) {
         sendJumpInput(layer, true);
-
-        // Robot jump height is controlled by hold duration; other tap modes
-        // use a short press. Keep the press/release routed through the layer.
         g_state.pulseRemaining = player->m_isRobot ? 0.105f : 0.055f;
         g_state.jumpCooldown = player->m_isRobot ? 0.18f : 0.12f;
     }
