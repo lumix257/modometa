@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -343,14 +344,10 @@ public:
         const auto size = cocos2d::CCDirector::sharedDirector()->getWinSize();
         const auto center = cocos2d::CCPoint(size.width * 0.5f, size.height * 0.5f);
 
-        auto* panel = cocos2d::CCDrawNode::create();
-        panel->drawRect(
-            {center.x - 175.f, center.y - 135.f},
-            {center.x + 175.f, center.y + 135.f},
-            cocos2d::ccColor4F{0.035f, 0.055f, 0.09f, 0.98f},
-            2.f,
-            cocos2d::ccColor4F{0.22f, 0.62f, 1.f, 1.f}
+        auto* panel = cocos2d::CCLayerColor::create(
+            cocos2d::ccColor4B{8, 12, 20, 245}, 350.f, 270.f
         );
+        panel->setPosition({center.x - 175.f, center.y - 135.f});
         this->addChild(panel);
 
         auto* title = cocos2d::CCLabelBMFont::create("LUMIX PILOT", "bigFont.fnt");
@@ -367,11 +364,8 @@ public:
         menu->setPosition({0.f, 0.f});
         this->addChild(menu, 2);
 
-        m_autoButton = static_cast<ButtonSprite*>(
-            addButton(menu, "AUTO: OFF", {center.x, center.y + 25.f}, menu_selector(PilotPanel::onAuto)).operator->()->getNormalImage()
-        );
-        auto* autoItem = static_cast<CCMenuItemSpriteExtra*>(menu->getChildren()->objectAtIndex(0));
-        (void)autoItem;
+        auto* autoItem = addButton(menu, "AUTO: OFF", {center.x, center.y + 25.f}, menu_selector(PilotPanel::onAuto));
+        m_autoButton = static_cast<ButtonSprite*>(autoItem->getNormalImage());
 
         auto* pathItem = addButton(menu, "PATH: ON", {center.x, center.y - 18.f}, menu_selector(PilotPanel::onPath));
         m_pathButton = static_cast<ButtonSprite*>(pathItem->getNormalImage());
@@ -402,15 +396,6 @@ public:
         this->removeFromParentAndCleanup(true);
     }
 
-    void update(float dt) override {
-        CCLayerColor::update(dt);
-        static float elapsed = 0.f;
-        elapsed += dt;
-        if (elapsed > 0.25f) {
-            elapsed = 0.f;
-            refresh();
-        }
-    }
 };
 
 class $modify(LumixPilotPlayLayer, PlayLayer) {
@@ -454,7 +439,6 @@ class $modify(LumixPilotPlayLayer, PlayLayer) {
         if (panel) {
             panel->setTag(0x4C504E);
             this->addChild(panel, 11000);
-            panel->scheduleUpdate();
         }
     }
 
