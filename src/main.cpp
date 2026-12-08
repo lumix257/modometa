@@ -14,7 +14,7 @@ namespace lumixpilot {
 static constexpr int kBubbleTag = 0x4C504231;
 static constexpr int kRendererTag = 0x4C505232;
 static constexpr int kPanelTag = 0x4C505033;
-static constexpr float kPhysicsTicksPerSecond = 240.f;
+static constexpr float kGameUnitsPerSecond = 60.f;
 
 struct BrainState {
     bool enabled = false;
@@ -118,12 +118,8 @@ static std::vector<HazardInfo> scanHazards(
         const float gap = rect.origin.x - playerRight;
         if (gap < -42.f || gap > maxDistance) continue;
 
-        // Ignore hazards in distant vertical lanes. This still includes high
-        // ceiling spikes and low floor spikes that a jump/flight can reach.
-        const float bottom = rect.origin.y;
-        const float top = rect.origin.y + rect.size.height;
-        if (top < playerY - 260.f || bottom > playerY + 340.f) continue;
-
+        // Keep the complete horizontal hazard window. Vertical reachability is
+        // evaluated by the same physics simulation that draws the route.
         result.push_back({object, rect, gap});
     }
 
@@ -139,8 +135,10 @@ static float horizontalSpeed(PlayerObject* player) {
     }
 
     if (!player) return 0.f;
+    // GD's getCurrentXVelocity() is expressed in game-frame units (60 Hz),
+    // not in physics substeps. Convert to world units per second exactly once.
     const float direction = player->m_isGoingLeft ? -1.f : 1.f;
-    return static_cast<float>(player->getCurrentXVelocity()) * kPhysicsTicksPerSecond * direction;
+    return static_cast<float>(player->getCurrentXVelocity()) * kGameUnitsPerSecond * direction;
 }
 
 static void sampleMotion(PlayerObject* player, float dt) {
@@ -237,72 +235,166 @@ static float jumpLeadDistance(
 
 struct RouteChoice {
     bool jump = false;
+    bool launched = false;
     float delay = -1.f;
     float safeTime = 0.f;
     bool survives = false;
+    bool hit = false;
+    cocos2d::CCPoint endpoint{};
+    std::vector<cocos2d::CCPoint> points;
 };
+
+static bool supportsTapPrediction(PlayerObject* player) {
+    if (!player) return false;
+
+    // The current deterministic tap model covers Cube, Robot and UFO.
+    // Ball and Spider need surface/teleport simulation; continuous modes
+    // have their own controller and are deliberately not passed through here.
+    if (player->m_isShip || player->m_isDart || player->m_isSwing ||
+        player->m_isBall || player->m_isSpider) {
+        return false;
+    }
+
+    if (!player->m_isBird && (!std::isfinite(player->m_yStart) || player->m_yStart <= 0.5)) {
+        return false;
+    }
+    return true;
+}
+
+static float nativeVerticalSpeed(PlayerObject* player) {
+    if (!player) return 0.f;
+    // PlayerObject::m_yVelocity uses the same 60 Hz game-frame scale as
+    // updateJump; convert it to world units per second.
+    return static_cast<float>(player->m_yVelocity) * kGameUnitsPerSecond;
+}
+
+static float nativeGravityAcceleration(PlayerObject* player) {
+    if (!player) return -3000.f;
+
+    const float gravity = std::isfinite(player->m_gravity) && player->m_gravity > 0.01
+        ? static_cast<float>(player->m_gravity)
+        : 0.9582f;
+    const float gravityMod = std::isfinite(player->m_gravityMod) && player->m_gravityMod > 0.01f
+        ? player->m_gravityMod
+        : 1.f;
+    const float flip = player->m_isUpsideDown ? 1.f : -1.f;
+
+    // updateJump applies a mode-specific multiplier to gravity. Cube uses 1.0,
+    // Robot uses 0.9, and UFO uses the lower flying-mode factor.
+    float modeFactor = 1.f;
+    if (player->m_isRobot) modeFactor = 0.9f;
+    else if (player->m_isBird) modeFactor = 0.45f;
+
+    // m_gravity changes m_yVelocity in 60 Hz units. Convert the resulting
+    // velocity-per-frame to acceleration-per-second squared.
+    return flip * gravity * gravityMod * modeFactor *
+        kGameUnitsPerSecond * kGameUnitsPerSecond;
+}
+
+static float tapJumpVerticalSpeed(PlayerObject* player) {
+    if (!player) return 0.f;
+
+    float impulse = 0.f;
+    if (player->m_isBird) {
+        // The 2.2091 UFO branch sets vertical velocity to 7 (normal)
+        // or 8 (mini) game-frame units on a buffered tap.
+        impulse = player->m_vehicleSize == 1.f ? 7.f : 8.f;
+    } else {
+        impulse = static_cast<float>(player->m_yStart);
+        if (player->m_isRobot) impulse *= 0.5f;
+    }
+
+    const float vehicleScale = player->m_vehicleSize == 1.f ? 1.f : 0.8f;
+    const float flip = player->m_isUpsideDown ? -1.f : 1.f;
+    return impulse * vehicleScale * flip * kGameUnitsPerSecond;
+}
+
+static RouteChoice simulateTapRoute(
+    PlayerObject* player,
+    std::vector<HazardInfo> const& hazards,
+    bool requestJump,
+    float launchDelay,
+    float horizon
+) {
+    RouteChoice route{};
+    if (!player || !player->getParent() || !supportsTapPrediction(player)) {
+        return route;
+    }
+
+    const bool grounded = player->m_isOnGround || player->m_touchingGround;
+    const bool canLaunch = grounded || player->m_isBird;
+    const bool willLaunch = requestJump && canLaunch;
+    const auto origin = player->getPosition();
+    const float vx = horizontalSpeed(player);
+    float vy = nativeVerticalSpeed(player);
+    const float gravity = nativeGravityAcceleration(player);
+    const auto playerRect = player->getObjectRect();
+    const float halfW = std::max(8.f, playerRect.size.width * 0.42f);
+    const float halfH = std::max(8.f, playerRect.size.height * 0.42f);
+
+    float x = origin.x;
+    float y = origin.y;
+    constexpr float dt = 1.f / 240.f;
+    const int maxSteps = std::max(1, static_cast<int>(std::ceil(horizon / dt)));
+    route.points.reserve(static_cast<size_t>(maxSteps) + 1);
+    route.points.push_back(origin);
+
+    for (int step = 1; step <= maxSteps; ++step) {
+        const float t = static_cast<float>(step) * dt;
+
+        if (!route.launched && willLaunch && t >= std::max(0.f, launchDelay)) {
+            vy = tapJumpVerticalSpeed(player);
+            route.launched = true;
+            route.jump = true;
+            route.delay = launchDelay;
+        }
+
+        // Semi-implicit integration in the engine's 240 Hz substep cadence.
+        vy += gravity * dt;
+        x += vx * dt;
+        y += vy * dt;
+
+        const cocos2d::CCRect playerBox(
+            x - halfW, y - halfH, halfW * 2.f, halfH * 2.f
+        );
+
+        for (auto const& hazard : hazards) {
+            if (hazard.rect.intersectsRect(playerBox)) {
+                route.hit = true;
+                route.safeTime = t - dt;
+                route.endpoint = {x, y};
+                route.points.push_back(route.endpoint);
+                return route;
+            }
+        }
+
+        route.safeTime = t;
+        route.endpoint = {x, y};
+        route.points.push_back(route.endpoint);
+    }
+
+    route.survives = !route.hit;
+    route.delay = route.launched ? launchDelay : -1.f;
+    return route;
+}
 
 static RouteChoice evaluateTapRoutes(
     PlayerObject* player,
-    std::vector<HazardInfo> const& hazards,
-    float vx,
-    float initialVy,
-    bool grounded
+    std::vector<HazardInfo> const& hazards
 ) {
     RouteChoice best{};
-    if (!player || hazards.empty()) return best;
+    if (!player || hazards.empty() || !supportsTapPrediction(player)) return best;
 
-    const float gravity = g_state.accelerationY < -250.f
-        ? clampf(g_state.accelerationY, -4200.f, -700.f)
-        : -1900.f;
-    const float jumpImpulse = 820.f;
-    const float halfW = std::max(10.f, player->getObjectRect().size.width * 0.42f);
-    const float halfH = std::max(10.f, player->getObjectRect().size.height * 0.42f);
-    const auto origin = player->getPosition();
-    constexpr float dt = 1.f / 120.f;
-    constexpr float horizon = 1.35f;
-
-    // Candidate 0 is the current trajectory. The others test take-off at
-    // increasing delays. A candidate is scored by the distance it survives.
-    float bestScore = -1.f;
+    float bestScore = -std::numeric_limits<float>::infinity();
     for (int candidate = -1; candidate <= 12; ++candidate) {
-        const float delay = candidate < 0 ? -1.f : candidate * 0.045f;
-        float x = origin.x;
-        float y = origin.y;
-        float vy = grounded ? 0.f : initialVy;
-        bool launched = false;
-        bool collided = false;
-        float safeTime = 0.f;
+        const bool requestJump = candidate >= 0;
+        const float delay = requestJump ? candidate * 0.045f : -1.f;
+        auto route = simulateTapRoute(player, hazards, requestJump, delay, 1.35f);
+        const float score = route.safeTime + (route.survives ? 10.f : 0.f);
 
-        for (float t = 0.f; t <= horizon; t += dt) {
-            if (candidate >= 0 && !launched && t >= delay && (grounded || player->m_isBird)) {
-                vy = jumpImpulse;
-                launched = true;
-            }
-            x += vx * dt;
-            vy += gravity * dt;
-            y += vy * dt;
-
-            const cocos2d::CCRect box(
-                x - halfW, y - halfH, halfW * 2.f, halfH * 2.f
-            );
-            for (auto const& hazard : hazards) {
-                if (hazard.rect.intersectsRect(box)) {
-                    collided = true;
-                    break;
-                }
-            }
-            if (collided) break;
-            safeTime = t;
-        }
-
-        const float score = safeTime + (collided ? 0.f : 10.f);
         if (score > bestScore) {
             bestScore = score;
-            best.jump = candidate >= 0 && launched;
-            best.delay = delay;
-            best.safeTime = safeTime;
-            best.survives = !collided;
+            best = std::move(route);
         }
     }
     return best;
@@ -390,16 +482,19 @@ static void pilotTick(PlayLayer* layer, float dt) {
 
     const bool grounded = player->m_isOnGround || player->m_touchingGround;
 
-    // Tap modes: cube, ball, robot and spider require a grounded press.
-    // UFO (m_isBird) accepts an airborne tap. Ship/wave/swing are handled
-    // above as continuous hold modes.
+    // Deterministic tap prediction is currently mode-correct for Cube,
+    // Robot and UFO. Ball and Spider require surface-transition simulation;
+    // never send them a Cube-style impulse.
+    if (!supportsTapPrediction(player)) {
+        stopInput(layer);
+        return;
+    }
+
     const bool canClickNow = grounded || player->m_isBird;
     if (!canClickNow) return;
 
     const float gap = hazards.front().gap;
-    const auto route = evaluateTapRoutes(
-        player, hazards, horizontalSpeed(player), g_state.speedY, grounded
-    );
+    const auto route = evaluateTapRoutes(player, hazards);
 
     // Only trigger when the simulated jump survives farther than the
     // no-input route. Re-evaluate every frame, so the chosen take-off time
@@ -447,99 +542,55 @@ public:
         auto* parent = player->getParent();
         if (!parent) return;
 
-        const auto origin = player->getPosition();
         const bool grounded = player->m_isOnGround || player->m_touchingGround;
-        const float vx = horizontalSpeed(player);
-        const float vy = grounded ? 0.f : clampf(g_state.speedY, -2600.f, 2600.f);
-        const float ay = grounded ? 0.f : clampf(g_state.accelerationY, -5000.f, 5000.f);
-
-        const float scanDistance = clampf(std::abs(vx) * 1.35f + 260.f, 900.f, 2600.f);
-        auto hazards = scanHazards(m_layer, player, scanDistance);
+        const auto hazards = scanHazards(
+            m_layer, player,
+            clampf(std::abs(horizontalSpeed(player)) * 1.35f + 260.f, 900.f, 2600.f)
+        );
 
         auto toRenderer = [&](cocos2d::CCPoint point) {
             return this->convertToNodeSpace(parent->convertToWorldSpace(point));
         };
 
-        constexpr int steps = 52;
-        constexpr float horizon = 1.25f;
-        constexpr float stepTime = horizon / static_cast<float>(steps);
-        const float halfWidth = std::max(10.f, player->getObjectRect().size.width * 0.42f);
-        const float halfHeight = std::max(10.f, player->getObjectRect().size.height * 0.42f);
+        if (!hazards.empty() && supportsTapPrediction(player)) {
+            const auto baseline = simulateTapRoute(player, hazards, false, -1.f, 1.35f);
+            const auto selected = evaluateTapRoutes(player, hazards);
 
-        cocos2d::CCPoint previous = toRenderer(origin);
+            auto drawRoute = [&](RouteChoice const& route, float width,
+                                 cocos2d::ccColor4F safeColor,
+                                 cocos2d::ccColor4F dangerColor,
+                                 bool endpoint) {
+                if (route.points.size() < 2) return;
+                auto previous = toRenderer(route.points.front());
+                for (size_t i = 1; i < route.points.size(); ++i) {
+                    const auto current = toRenderer(route.points[i]);
+                    const auto color = route.hit && i + 1 == route.points.size()
+                        ? dangerColor : safeColor;
+                    m_draw->drawSegment(previous, current, width, color);
+                    if (i % 8 == 0) m_draw->drawDot(current, 2.0f, color);
+                    previous = current;
+                }
+                if (endpoint) {
+                    const auto end = toRenderer(route.endpoint);
+                    m_draw->drawDot(end, 5.5f, route.hit ? dangerColor : safeColor);
+                }
+            };
 
-        for (int i = 1; i <= steps; ++i) {
-            const float t = stepTime * static_cast<float>(i);
-            const float x = origin.x + vx * t;
-            const float y = origin.y + vy * t + 0.5f * ay * t * t;
-            const cocos2d::CCRect forecastBox(
-                x - halfWidth, y - halfHeight, halfWidth * 2.f, halfHeight * 2.f
+            // Dashed amber path = keep the current input unchanged.
+            // Cyan path = the exact route chosen by the controller.
+            drawRoute(
+                baseline, 1.7f,
+                cocos2d::ccColor4F{1.f, 0.72f, 0.18f, 0.60f},
+                cocos2d::ccColor4F{1.f, 0.25f, 0.15f, 0.95f},
+                false
             );
-
-            bool danger = false;
-            for (auto const& hazard : hazards) {
-                if (hazard.rect.intersectsRect(forecastBox)) {
-                    danger = true;
-                    break;
-                }
-            }
-
-            const auto current = toRenderer({x, y});
-            const cocos2d::ccColor4F color = danger
-                ? cocos2d::ccColor4F{1.f, 0.20f, 0.14f, 0.98f}
-                : cocos2d::ccColor4F{0.18f, 0.88f, 0.58f, 0.90f};
-
-            m_draw->drawSegment(previous, current, 2.4f, color);
-            if (i % 4 == 0) m_draw->drawDot(current, danger ? 3.4f : 2.1f, color);
-            previous = current;
-        }
-
-
-        // Alternative route previews: immediate jump and delayed jump.
-        // Each route is simulated independently against the same upcoming
-        // hazard rectangles, and its endpoint marks the predicted outcome.
-        if (!player->m_isShip && !player->m_isDart && !player->m_isSwing) {
-            for (int routeIndex = 0; routeIndex < 2; ++routeIndex) {
-                const float launchDelay = routeIndex == 0 ? 0.f : 0.18f;
-                float routeY = origin.y;
-                float routeVy = grounded ? 0.f : vy;
-                float routeX = origin.x;
-                bool launched = false;
-                bool hit = false;
-                cocos2d::CCPoint routePrevious = toRenderer(origin);
-                cocos2d::CCPoint endpoint = routePrevious;
-                constexpr float routeStep = 1.f / 90.f;
-                for (float t = 0.f; t <= 1.15f; t += routeStep) {
-                    if (!launched && t >= launchDelay && (grounded || player->m_isBird)) {
-                        routeVy = 820.f;
-                        launched = true;
-                    }
-                    routeX += vx * routeStep;
-                    routeVy += (ay < -250.f ? ay : -1900.f) * routeStep;
-                    routeY += routeVy * routeStep;
-                    const cocos2d::CCRect routeBox(
-                        routeX - halfWidth, routeY - halfHeight,
-                        halfWidth * 2.f, halfHeight * 2.f
-                    );
-                    for (auto const& hazard : hazards) {
-                        if (hazard.rect.intersectsRect(routeBox)) {
-                            hit = true;
-                            break;
-                        }
-                    }
-                    endpoint = toRenderer({routeX, routeY});
-                    const auto routeColor = hit
-                        ? cocos2d::ccColor4F{1.f, 0.24f, 0.18f, 0.72f}
-                        : (routeIndex == 0
-                            ? cocos2d::ccColor4F{0.20f, 0.72f, 1.f, 0.82f}
-                            : cocos2d::ccColor4F{0.78f, 0.48f, 1.f, 0.72f});
-                    m_draw->drawSegment(routePrevious, endpoint, 1.8f, routeColor);
-                    routePrevious = endpoint;
-                    if (hit) break;
-                }
-                m_draw->drawDot(endpoint, 5.f, hit
-                    ? cocos2d::ccColor4F{1.f, 0.18f, 0.12f, 1.f}
-                    : cocos2d::ccColor4F{0.18f, 1.f, 0.62f, 1.f});
+            if (selected.jump || selected.points.size() > 1) {
+                drawRoute(
+                    selected, 3.0f,
+                    cocos2d::ccColor4F{0.10f, 0.86f, 1.f, 0.98f},
+                    cocos2d::ccColor4F{1.f, 0.18f, 0.14f, 1.f},
+                    true
+                );
             }
         }
 
@@ -587,11 +638,13 @@ class PilotPanel : public cocos2d::CCLayerColor {
 
         if (m_stats) {
             const std::string line = fmt::format(
-                "BEST {:.1f}%   DEATHS {}   AHEAD {}   GAP {:.0f}",
+                "BEST {:.1f}%   DEATHS {}   AHEAD {}   GAP {}",
                 g_state.bestProgress,
                 g_state.deaths,
                 g_state.hazardsAhead,
-                g_state.nextHazardGap
+                g_state.nextHazardGap < 0.f
+                    ? std::string("--")
+                    : fmt::format("{:.0f}", g_state.nextHazardGap)
             );
             m_stats->setString(line.c_str());
         }
@@ -800,8 +853,8 @@ class $modify(LumixPilotPlayLayer, PlayLayer) {
     }
 
     void update(float dt) {
-        PlayLayer::update(dt);
         pilotTick(this, dt);
+        PlayLayer::update(dt);
     }
 
     void onQuit() {
