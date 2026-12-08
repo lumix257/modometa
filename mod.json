@@ -5,9 +5,9 @@
   },
   "id": "lumix.pilot",
   "name": "Lumix Pilot",
-  "version": "v0.2.4",
+  "version": "v0.2.5",
   "developer": "Lumix",
-  "description": "Mobile pilot with hazard scanning, jump-route alternatives, trajectory previews and automatic retry.",
+  "description": "State-based Cube, Robot and UFO route prediction, synchronized gameplay input, shared trajectory preview and automatic retry.",
   "tags": [
     "gameplay",
     "utility",
