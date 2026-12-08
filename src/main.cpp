@@ -227,9 +227,9 @@ static float jumpLeadDistance(
 
     // A longer cluster needs an earlier take-off. The lead is based on
     // measured movement per second, not a fixed 112-unit threshold.
-    const float leadTime = 0.16f + std::min(4, std::max(0, clusterSize - 1)) * 0.035f;
+    const float leadTime = 0.28f + std::min(4, std::max(0, clusterSize - 1)) * 0.05f;
     const float widthBonus = std::min(160.f, hazards.front().rect.size.width) * 0.25f;
-    return clampf(speed * leadTime + 48.f + widthBonus, 135.f, 560.f);
+    return clampf(speed * leadTime + 72.f + widthBonus, 210.f, 680.f);
 }
 
 static void pilotTick(PlayLayer* layer, float dt) {
@@ -319,7 +319,9 @@ static void pilotTick(PlayLayer* layer, float dt) {
     const float lead = jumpLeadDistance(player, hazards);
     const float gap = hazards.front().gap;
 
-    if (gap <= lead && gap >= -16.f) {
+    // Keep a generous late window: frame pacing can skip past the exact
+    // take-off threshold on mobile, but don't wait until deep overlap.
+    if (gap <= lead && gap >= -72.f) {
         sendJumpInput(layer, true);
         g_state.pulseRemaining = 0.045f;
         g_state.jumpCooldown = 0.12f;
@@ -469,6 +471,7 @@ public:
         if (ret && ret->initWithColor({0, 0, 0, 175})) {
             ret->autorelease();
             ret->m_layer = layer;
+            ret->scheduleUpdate();
             ret->build();
             return ret;
         }
@@ -510,6 +513,11 @@ public:
         m_retryButton = static_cast<ButtonSprite*>(retryItem->getNormalImage());
 
         addButton(menu, "CLOSE", {center.x, center.y - 106.f}, menu_selector(PilotPanel::onClose));
+        refresh();
+    }
+
+    void update(float) override {
+        // Keep AHEAD/GAP telemetry live while AUTO is running.
         refresh();
     }
 
