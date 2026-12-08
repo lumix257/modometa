@@ -115,7 +115,7 @@ static std::vector<HazardInfo> scanHazards(
 
         auto rect = rectInNode(object->getParent(), object->getObjectRect(), player->getParent());
         const float gap = rect.origin.x - playerRight;
-        if (gap < -42.f || gap > maxDistance) continue;
+        if (gap < -std::max(42.f, playerRect.size.width * 1.5f) || gap > maxDistance) continue;
 
         // Keep the complete horizontal hazard window. Vertical reachability is
         // evaluated by the same physics simulation that draws the route.
@@ -176,13 +176,24 @@ static void sampleMotion(PlayerObject* player, float dt) {
 static void sendJumpInput(PlayLayer* layer, bool down) {
     if (!layer || !layer->m_player1 || g_state.jumpPressed == down) return;
 
-    // Enter through the same gameplay input handler used by the game's
-    // keyboard/touch controls. handleButton's third parameter is isPlayer1
-    // (unlike queueButton, whose third parameter is isPlayer2).
-    // This avoids leaving the press waiting in a timestamped queue after
-    // PlayLayer::update has already advanced the current frame.
-    layer->handleButton(down, 1, true);
+    // Queue before PlayLayer::update. The game's processCommands /
+    // processQueuedButtons path consumes this during the upcoming physics
+    // tick, exactly like a normal touch input. isPlayer2=false targets P1.
+    // Timestamp 0 makes the command eligible on the next queue-processing
+    // pass instead of leaving it stranded behind a future timestamp.
+    layer->queueButton(1, down, false, 0.0);
     g_state.jumpPressed = down;
+    log::info("Lumix Pilot input queued: {} | grounded={} | mode={} | yVel={:.3f}",
+        down ? "PRESS" : "RELEASE",
+        (layer->m_player1->m_isOnGround || layer->m_player1->m_touchingGround),
+        layer->m_player1->m_isBird ? "UFO" :
+            layer->m_player1->m_isRobot ? "ROBOT" :
+            layer->m_player1->m_isBall ? "BALL" :
+            layer->m_player1->m_isSpider ? "SPIDER" :
+            layer->m_player1->m_isShip ? "SHIP" :
+            layer->m_player1->m_isDart ? "WAVE" :
+            layer->m_player1->m_isSwing ? "SWING" : "CUBE",
+        static_cast<float>(layer->m_player1->m_yVelocity));
 }
 
 static void stopInput(PlayLayer* layer) {
