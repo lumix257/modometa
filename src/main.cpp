@@ -177,12 +177,16 @@ static void sampleMotion(PlayerObject* player, float dt) {
 }
 
 static void sendJumpInput(PlayLayer* layer, bool down) {
-    if (!layer || g_state.jumpPressed == down) return;
+    if (!layer || !layer->m_player1 || g_state.jumpPressed == down) return;
 
-    // Use the game's real input dispatcher (button 1 is Jump), rather than
-    // mutating PlayerObject directly. This preserves buffering, dual routing
-    // and the game's normal input events.
-    layer->handleButton(down, 1, true);
+    // Drive player 1 directly. The layer dispatcher can route queued/touch
+    // input differently depending on replay/dual-touch state; the player
+    // method is the same input path used by the game's own button handler.
+    if (down) {
+        layer->m_player1->pushButton(PlayerButton::Jump);
+    } else {
+        layer->m_player1->releaseButton(PlayerButton::Jump);
+    }
     g_state.jumpPressed = down;
 }
 
