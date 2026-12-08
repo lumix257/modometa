@@ -1,0 +1,57 @@
+name: Build Lumix Pilot (Android)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lumix-pilot
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - Android32
+          - Android64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Geode mod
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: given
+          target: ${{ matrix.target }}
+          combine: true
+          use-lto: true
+
+      - name: Upload platform build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lumix-Pilot-${{ matrix.target }}
+          path: ${{ steps.build.outputs.build-output }}
+          if-no-files-found: error
+
+  package:
+    name: Package Android builds
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Combine Geode packages
+        id: combine
+        uses: geode-sdk/build-geode-mod/combine@main
+
+      - name: Upload installable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lumix-Pilot-Android
+          path: ${{ steps.combine.outputs.build-output }}
+          if-no-files-found: error
