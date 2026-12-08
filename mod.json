@@ -5,9 +5,9 @@
   },
   "id": "lumix.pilot",
   "name": "Lumix Pilot",
-  "version": "v0.1.0",
+  "version": "v0.2.0",
   "developer": "Lumix",
-  "description": "Adaptive in-game pilot with hazard forecasting, timing search and automatic retry.",
+  "description": "Mobile pilot with draggable controls, predictive hazard markers and automatic retry.",
   "tags": [
     "gameplay",
     "utility",
