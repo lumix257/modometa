@@ -1,13 +1,20 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 using namespace geode::prelude;
 
 namespace lumixpilot {
+
+static constexpr int kBubbleTag = 0x4C504231;
+static constexpr int kRendererTag = 0x4C505232;
+static constexpr int kPanelTag = 0x4C505033;
+static constexpr float kPhysicsTicksPerSecond = 240.f;
 
 struct BrainState {
     bool enabled = false;
@@ -15,16 +22,21 @@ struct BrainState {
     bool autoRetry = true;
 
     GJGameLevel* level = nullptr;
-    int candidate = 0;
-    int totalAttempts = 0;
     float bestProgress = 0.f;
-    std::array<float, 5> scoreSum{};
-    std::array<int, 5> scoreCount{};
-    float lastProgress = 0.f;
+    int deaths = 0;
 
-    float jumpCooldown = 0.f;
-    float pulseRemaining = 0.f;
     bool jumpPressed = false;
+    float pulseRemaining = 0.f;
+    float jumpCooldown = 0.f;
+
+    bool hasMotionSample = false;
+    cocos2d::CCPoint lastPosition{};
+    float speedX = 0.f;          // observed units per second
+    float speedY = 0.f;          // observed units per second
+    float accelerationY = 0.f;   // observed units per second squared
+
+    int hazardsAhead = 0;
+    float nextHazardGap = -1.f;
 
     bool deathHandled = false;
     bool pendingRetry = false;
@@ -32,34 +44,51 @@ struct BrainState {
 };
 
 static BrainState g_state;
-static constexpr std::array<float, 5> kTimingOffsets = {-36.f, -18.f, 0.f, 18.f, 36.f};
-
-static int chooseCandidate() {
-    for (int i = 0; i < static_cast<int>(kTimingOffsets.size()); ++i) {
-        if (g_state.scoreCount[i] == 0) return i;
-    }
-
-    int best = 0;
-    double bestValue = -std::numeric_limits<double>::infinity();
-    const double logTotal = std::log(static_cast<double>(g_state.totalAttempts) + 1.0);
-
-    for (int i = 0; i < static_cast<int>(kTimingOffsets.size()); ++i) {
-        const double mean = g_state.scoreSum[i] / std::max(1, g_state.scoreCount[i]);
-        const double explore = 18.0 * std::sqrt(logTotal / g_state.scoreCount[i]);
-        const double value = mean + explore;
-        if (value > bestValue) {
-            bestValue = value;
-            best = i;
-        }
-    }
-    return best;
-}
 
 static void bindLevel(GJGameLevel* level) {
     if (g_state.level == level) return;
     g_state = BrainState{};
     g_state.level = level;
-    g_state.candidate = chooseCandidate();
+}
+
+static float clampf(float value, float low, float high) {
+    return std::max(low, std::min(value, high));
+}
+
+static float distance(cocos2d::CCPoint a, cocos2d::CCPoint b) {
+    const float dx = a.x - b.x;
+    const float dy = a.y - b.y;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+static cocos2d::CCRect rectInNode(
+    cocos2d::CCNode* from,
+    cocos2d::CCRect rect,
+    cocos2d::CCNode* to
+) {
+    if (!from || !to) return rect;
+
+    const std::array<cocos2d::CCPoint, 4> corners = {{
+        {rect.origin.x, rect.origin.y},
+        {rect.origin.x + rect.size.width, rect.origin.y},
+        {rect.origin.x, rect.origin.y + rect.size.height},
+        {rect.origin.x + rect.size.width, rect.origin.y + rect.size.height}
+    }};
+
+    float minX = std::numeric_limits<float>::max();
+    float minY = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float maxY = std::numeric_limits<float>::lowest();
+
+    for (auto const& corner : corners) {
+        auto point = to->convertToNodeSpace(from->convertToWorldSpace(corner));
+        minX = std::min(minX, point.x);
+        minY = std::min(minY, point.y);
+        maxX = std::max(maxX, point.x);
+        maxY = std::max(maxY, point.y);
+    }
+
+    return cocos2d::CCRect(minX, minY, maxX - minX, maxY - minY);
 }
 
 struct HazardInfo {
@@ -68,70 +97,151 @@ struct HazardInfo {
     float gap = std::numeric_limits<float>::infinity();
 };
 
-static HazardInfo findNearestHazard(PlayLayer* layer, PlayerObject* player, float maxDistance = 900.f) {
-    HazardInfo nearest;
-    if (!layer || !player) return nearest;
+static std::vector<HazardInfo> scanHazards(
+    PlayLayer* layer,
+    PlayerObject* player,
+    float maxDistance
+) {
+    std::vector<HazardInfo> result;
+    if (!layer || !player || !player->getParent()) return result;
 
     const auto playerRect = player->getObjectRect();
     const float playerRight = playerRect.origin.x + playerRect.size.width;
+    const float playerY = player->getPositionY();
 
     for (auto* object : layer->m_hazardCollisionObjects) {
-        if (!object || object->m_isDisabled || object->m_shouldDeactivate) continue;
+        if (!object || object->m_isDisabled || object->m_shouldDeactivate || !object->getParent()) {
+            continue;
+        }
 
-        const auto rect = object->getObjectRect();
+        auto rect = rectInNode(object->getParent(), object->getObjectRect(), player->getParent());
         const float gap = rect.origin.x - playerRight;
-        if (gap < -24.f || gap > maxDistance) continue;
+        if (gap < -42.f || gap > maxDistance) continue;
 
-        if (gap < nearest.gap) {
-            nearest.object = object;
-            nearest.rect = rect;
-            nearest.gap = gap;
+        // Ignore hazards in distant vertical lanes. This still includes high
+        // ceiling spikes and low floor spikes that a jump/flight can reach.
+        const float bottom = rect.origin.y;
+        const float top = rect.origin.y + rect.size.height;
+        if (top < playerY - 260.f || bottom > playerY + 340.f) continue;
+
+        result.push_back({object, rect, gap});
+    }
+
+    std::sort(result.begin(), result.end(), [](HazardInfo const& a, HazardInfo const& b) {
+        return a.gap < b.gap;
+    });
+    return result;
+}
+
+static float horizontalSpeed(PlayerObject* player) {
+    if (std::abs(g_state.speedX) > 40.f && std::abs(g_state.speedX) < 5000.f) {
+        return g_state.speedX;
+    }
+
+    if (!player) return 0.f;
+    const float direction = player->m_isGoingLeft ? -1.f : 1.f;
+    return static_cast<float>(player->getCurrentXVelocity()) * kPhysicsTicksPerSecond * direction;
+}
+
+static void sampleMotion(PlayerObject* player, float dt) {
+    if (!player) return;
+
+    const auto position = player->getPosition();
+    if (g_state.hasMotionSample && dt > 0.001f && dt < 0.12f) {
+        const float measuredX = (position.x - g_state.lastPosition.x) / dt;
+        const float measuredY = (position.y - g_state.lastPosition.y) / dt;
+
+        if (std::abs(measuredX) < 5000.f) {
+            g_state.speedX = g_state.speedX == 0.f
+                ? measuredX
+                : g_state.speedX * 0.42f + measuredX * 0.58f;
+        }
+
+        if (std::abs(measuredY) < 5000.f) {
+            const float oldY = g_state.speedY;
+            g_state.speedY = g_state.speedY * 0.36f + measuredY * 0.64f;
+            const float measuredAcceleration = (g_state.speedY - oldY) / dt;
+            if (std::abs(measuredAcceleration) < 5000.f) {
+                g_state.accelerationY = g_state.accelerationY * 0.45f + measuredAcceleration * 0.55f;
+            }
         }
     }
-    return nearest;
-}
 
-static void setJump(PlayerObject* player, bool down) {
-    if (!player) return;
-    if (down && !g_state.jumpPressed) {
-        player->pushButton(PlayerButton::Jump);
-        g_state.jumpPressed = true;
-    } else if (!down && g_state.jumpPressed) {
-        player->releaseButton(PlayerButton::Jump);
-        g_state.jumpPressed = false;
+    g_state.lastPosition = position;
+    g_state.hasMotionSample = true;
+
+    if (player->m_isOnGround || player->m_touchingGround) {
+        g_state.speedY = 0.f;
+        g_state.accelerationY = 0.f;
     }
 }
 
-static void stopJump(PlayerObject* player) {
-    if (player) player->releaseButton(PlayerButton::Jump);
-    g_state.jumpPressed = false;
-    g_state.pulseRemaining = 0.f;
+static void sendJumpInput(PlayLayer* layer, bool down) {
+    if (!layer || g_state.jumpPressed == down) return;
+
+    // Use the game's real input dispatcher (button 1 is Jump), rather than
+    // mutating PlayerObject directly. This preserves buffering, dual routing
+    // and the game's normal input events.
+    layer->handleButton(down, 1, true);
+    g_state.jumpPressed = down;
 }
 
-static void scoreAttempt(PlayLayer* layer) {
-    const float progress = layer ? layer->getCurrentPercent() : 0.f;
-    g_state.lastProgress = progress;
-    g_state.bestProgress = std::max(g_state.bestProgress, progress);
-
-    const int candidate = std::clamp(g_state.candidate, 0, 4);
-    g_state.scoreSum[candidate] += progress;
-    g_state.scoreCount[candidate] += 1;
-    g_state.totalAttempts += 1;
-    g_state.candidate = chooseCandidate();
-
-    g_state.jumpCooldown = 0.f;
+static void stopInput(PlayLayer* layer) {
+    if (g_state.jumpPressed) sendJumpInput(layer, false);
     g_state.pulseRemaining = 0.f;
-    g_state.jumpPressed = false;
+    g_state.jumpCooldown = 0.f;
+}
+
+static void scoreDeath(PlayLayer* layer) {
+    const float progress = layer ? layer->getCurrentPercent() : 0.f;
+    g_state.bestProgress = std::max(g_state.bestProgress, progress);
+    g_state.deaths += 1;
+}
+
+static int countHazardCluster(std::vector<HazardInfo> const& hazards) {
+    if (hazards.empty()) return 0;
+
+    int count = 1;
+    float clusterRight = hazards.front().rect.origin.x + hazards.front().rect.size.width;
+
+    for (size_t i = 1; i < hazards.size() && i < 8; ++i) {
+        const float nextLeft = hazards[i].rect.origin.x;
+        if (nextLeft - clusterRight > 48.f) break;
+        clusterRight = std::max(
+            clusterRight,
+            hazards[i].rect.origin.x + hazards[i].rect.size.width
+        );
+        ++count;
+    }
+    return count;
+}
+
+static float jumpLeadDistance(
+    PlayerObject* player,
+    std::vector<HazardInfo> const& hazards
+) {
+    if (!player || hazards.empty()) return 0.f;
+
+    const float speed = std::abs(horizontalSpeed(player));
+    const int clusterSize = countHazardCluster(hazards);
+
+    // A longer cluster needs an earlier take-off. The lead is based on
+    // measured movement per second, not a fixed 112-unit threshold.
+    const float leadTime = 0.16f + std::min(4, std::max(0, clusterSize - 1)) * 0.035f;
+    const float widthBonus = std::min(160.f, hazards.front().rect.size.width) * 0.25f;
+    return clampf(speed * leadTime + 48.f + widthBonus, 135.f, 560.f);
 }
 
 static void pilotTick(PlayLayer* layer, float dt) {
     if (!layer || !layer->m_player1) return;
 
     auto* player = layer->m_player1;
+    sampleMotion(player, dt);
 
     if (g_state.enabled && player->m_isDead && !g_state.deathHandled) {
         g_state.deathHandled = true;
-        scoreAttempt(layer);
+        stopInput(layer);
+        scoreDeath(layer);
 
         if (g_state.autoRetry) {
             g_state.pendingRetry = true;
@@ -145,67 +255,78 @@ static void pilotTick(PlayLayer* layer, float dt) {
         if (g_state.retryTimer >= 0.75f) {
             g_state.pendingRetry = false;
             g_state.deathHandled = false;
-            // Practice mode returns to its most recent checkpoint. Normal mode restarts the level.
+            // Practice Mode returns to the current checkpoint; normal mode restarts.
             layer->resumeAndRestart(!layer->m_isPracticeMode);
         }
         return;
     }
 
-    if (!player->m_isDead) {
-        g_state.deathHandled = false;
-    }
+    if (!player->m_isDead) g_state.deathHandled = false;
 
     if (!g_state.enabled || !layer->isGameplayActive() || player->m_isDead) {
+        stopInput(layer);
         return;
     }
 
     g_state.jumpCooldown = std::max(0.f, g_state.jumpCooldown - dt);
-    if (g_state.pulseRemaining > 0.f) {
-        g_state.pulseRemaining -= dt;
-        if (g_state.pulseRemaining <= 0.f) {
-            setJump(player, false);
-        }
-    }
 
-    auto hazard = findNearestHazard(layer, player);
-    const float offset = kTimingOffsets[std::clamp(g_state.candidate, 0, 4)];
-    const float triggerDistance = std::clamp(112.f + offset, 48.f, 190.f);
+    const float speed = std::abs(horizontalSpeed(player));
+    const float scanDistance = clampf(speed * 1.35f + 260.f, 900.f, 2600.f);
+    auto hazards = scanHazards(layer, player, scanDistance);
 
-    // Flight modes use a deliberately conservative vertical controller.
-    // The selected hazard determines whether the next correction is upward or downward.
-    if (player->isFlying() || player->m_isSwing) {
+    g_state.hazardsAhead = static_cast<int>(hazards.size());
+    g_state.nextHazardGap = hazards.empty() ? -1.f : hazards.front().gap;
+
+    const bool holdMode = player->m_isShip || player->m_isDart || player->m_isSwing;
+
+    if (holdMode) {
+        // In ship, wave and swing modes, holding moves the player upward.
+        // This is intentionally a simple lane-avoidance controller; it is
+        // not a replacement for a full 2.2 trigger/physics simulator.
         bool shouldHold = false;
-        if (hazard.object) {
-            const float hazardY = hazard.rect.origin.y + hazard.rect.size.height * 0.5f;
-            shouldHold = hazardY < player->getPositionY();
-        } else {
-            shouldHold = player->getPositionY() < 245.f;
+        if (!hazards.empty()) {
+            const auto& hazard = hazards.front();
+            const float hazardCenterY = hazard.rect.origin.y + hazard.rect.size.height * 0.5f;
+            const float playerY = player->getPositionY();
+
+            if (hazardCenterY < playerY - 20.f) shouldHold = true;
+            else if (hazardCenterY > playerY + 20.f) shouldHold = false;
+            else shouldHold = playerY < hazard.rect.origin.y + hazard.rect.size.height + 42.f;
         }
 
-        setJump(player, shouldHold);
+        if (shouldHold != g_state.jumpPressed) sendJumpInput(layer, shouldHold);
+        g_state.pulseRemaining = 0.f;
         return;
     }
 
-    // Cube, robot, UFO, ball and spider use discrete taps. The live game's
-    // own collision system decides whether each candidate was actually safe.
-    const bool canTapNow =
-        player->m_isOnGround ||
-        player->m_touchingGround ||
-        player->m_isBird ||
-        player->m_isBall ||
-        player->m_isSpider;
+    // Finish short click pulses. Hold modes are handled separately above.
+    if (g_state.pulseRemaining > 0.f) {
+        g_state.pulseRemaining -= dt;
+        if (g_state.pulseRemaining <= 0.f) {
+            g_state.pulseRemaining = 0.f;
+            sendJumpInput(layer, false);
+        }
+    }
 
-    if (hazard.object && hazard.gap <= triggerDistance &&
-        hazard.gap >= -8.f && canTapNow && g_state.jumpCooldown <= 0.f &&
-        g_state.pulseRemaining <= 0.f) {
-        setJump(player, true);
+    if (hazards.empty() || g_state.jumpCooldown > 0.f || g_state.pulseRemaining > 0.f) {
+        return;
+    }
+
+    const bool grounded = player->m_isOnGround || player->m_touchingGround;
+    const bool canClickNow = grounded || player->m_isBird || player->m_isSpider;
+    if (!canClickNow) return;
+
+    const float lead = jumpLeadDistance(player, hazards);
+    const float gap = hazards.front().gap;
+
+    if (gap <= lead && gap >= -16.f) {
+        sendJumpInput(layer, true);
         g_state.pulseRemaining = 0.045f;
-        g_state.jumpCooldown = 0.30f;
+        g_state.jumpCooldown = 0.12f;
     }
 }
 
 class PredictionRenderer : public cocos2d::CCNode {
-protected:
     PlayLayer* m_layer = nullptr;
     cocos2d::CCDrawNode* m_draw = nullptr;
 
@@ -238,59 +359,69 @@ public:
             m_layer->m_player1->m_isDead) return;
 
         auto* player = m_layer->m_player1;
+        auto* parent = player->getParent();
+        if (!parent) return;
+
         const auto origin = player->getPosition();
-        const float vx = static_cast<float>(player->getCurrentXVelocity()) * 240.f;
-        const float vy = static_cast<float>(player->getYVelocity()) * 60.f;
-        const bool inverted = player->m_isUpsideDown;
-        const bool flight = player->isFlying() || player->m_isSwing;
+        const bool grounded = player->m_isOnGround || player->m_touchingGround;
+        const float vx = horizontalSpeed(player);
+        const float vy = grounded ? 0.f : clampf(g_state.speedY, -2600.f, 2600.f);
+        const float ay = grounded ? 0.f : clampf(g_state.accelerationY, -5000.f, 5000.f);
 
-        cocos2d::CCPoint previous = this->convertToNodeSpace(
-            player->getParent()->convertToWorldSpace(origin)
-        );
+        const float scanDistance = clampf(std::abs(vx) * 1.35f + 260.f, 900.f, 2600.f);
+        auto hazards = scanHazards(m_layer, player, scanDistance);
 
-        constexpr int steps = 18;
-        constexpr float horizon = 0.55f;
+        auto toRenderer = [&](cocos2d::CCPoint point) {
+            return this->convertToNodeSpace(parent->convertToWorldSpace(point));
+        };
+
+        constexpr int steps = 52;
+        constexpr float horizon = 1.25f;
+        constexpr float stepTime = horizon / static_cast<float>(steps);
+        const float halfWidth = std::max(10.f, player->getObjectRect().size.width * 0.42f);
+        const float halfHeight = std::max(10.f, player->getObjectRect().size.height * 0.42f);
+
+        cocos2d::CCPoint previous = toRenderer(origin);
+
         for (int i = 1; i <= steps; ++i) {
-            const float t = horizon * static_cast<float>(i) / steps;
+            const float t = stepTime * static_cast<float>(i);
             const float x = origin.x + vx * t;
-            float y = origin.y + vy * t;
-            if (!flight) {
-                const float gravity = inverted ? 260.f : -260.f;
-                y += 0.5f * gravity * t * t;
-            }
-
-            const cocos2d::CCPoint world = player->getParent()->convertToWorldSpace({x, y});
-            const cocos2d::CCPoint current = this->convertToNodeSpace(world);
-            const cocos2d::CCRect forecastBox(x - 13.f, y - 13.f, 26.f, 26.f);
+            const float y = origin.y + vy * t + 0.5f * ay * t * t;
+            const cocos2d::CCRect forecastBox(
+                x - halfWidth, y - halfHeight, halfWidth * 2.f, halfHeight * 2.f
+            );
 
             bool danger = false;
-            for (auto* object : m_layer->m_hazardCollisionObjects) {
-                if (!object || object->m_isDisabled || object->m_shouldDeactivate) continue;
-                if (forecastBox.intersectsRect(object->getObjectRect())) {
+            for (auto const& hazard : hazards) {
+                if (hazard.rect.intersectsRect(forecastBox)) {
                     danger = true;
                     break;
                 }
             }
 
+            const auto current = toRenderer({x, y});
             const cocos2d::ccColor4F color = danger
-                ? cocos2d::ccColor4F{1.f, 0.22f, 0.18f, 0.95f}
-                : cocos2d::ccColor4F{0.22f, 0.95f, 0.58f, 0.9f};
-            m_draw->drawSegment(previous, current, 2.6f, color);
+                ? cocos2d::ccColor4F{1.f, 0.20f, 0.14f, 0.98f}
+                : cocos2d::ccColor4F{0.18f, 0.88f, 0.58f, 0.90f};
+
+            m_draw->drawSegment(previous, current, 2.4f, color);
+            if (i % 4 == 0) m_draw->drawDot(current, danger ? 3.4f : 2.1f, color);
             previous = current;
         }
 
-        auto nearest = findNearestHazard(m_layer, player, 700.f);
-        if (nearest.object) {
-            const float x = nearest.rect.origin.x;
-            const float low = nearest.rect.origin.y - 28.f;
-            const float high = nearest.rect.origin.y + nearest.rect.size.height + 28.f;
-            const auto a = this->convertToNodeSpace(
-                nearest.object->getParent()->convertToWorldSpace({x, low})
-            );
-            const auto b = this->convertToNodeSpace(
-                nearest.object->getParent()->convertToWorldSpace({x, high})
-            );
-            m_draw->drawSegment(a, b, 2.f, cocos2d::ccColor4F{1.f, 0.25f, 0.18f, 0.85f});
+        // Mark several upcoming hazards, not just the closest one.
+        const size_t markerCount = std::min<size_t>(hazards.size(), 7);
+        for (size_t i = 0; i < markerCount; ++i) {
+            auto const& hazard = hazards[i];
+            const float x = hazard.rect.origin.x;
+            const float low = hazard.rect.origin.y - 10.f;
+            const float high = hazard.rect.origin.y + hazard.rect.size.height + 10.f;
+            const auto a = toRenderer({x, low});
+            const auto b = toRenderer({x, high});
+            m_draw->drawSegment(a, b, i == 0 ? 2.2f : 1.2f,
+                i == 0
+                    ? cocos2d::ccColor4F{1.f, 0.30f, 0.18f, 0.95f}
+                    : cocos2d::ccColor4F{1.f, 0.68f, 0.18f, 0.62f});
         }
     }
 };
@@ -300,6 +431,7 @@ class PilotPanel : public cocos2d::CCLayerColor {
     ButtonSprite* m_pathButton = nullptr;
     ButtonSprite* m_retryButton = nullptr;
     cocos2d::CCLabelBMFont* m_stats = nullptr;
+    PlayLayer* m_layer = nullptr;
 
     CCMenuItemSpriteExtra* addButton(
         cocos2d::CCMenu* menu,
@@ -320,19 +452,23 @@ class PilotPanel : public cocos2d::CCLayerColor {
         if (m_retryButton) m_retryButton->setString(g_state.autoRetry ? "RETRY: ON" : "RETRY: OFF");
 
         if (m_stats) {
-            const auto offset = kTimingOffsets[std::clamp(g_state.candidate, 0, 4)];
-            m_stats->setString(fmt::format(
-                "BEST {:.1f}%   TRY {}   TIMING {:+.0f}",
-                g_state.bestProgress, g_state.totalAttempts + 1, offset
-            ).c_str());
+            const std::string line = fmt::format(
+                "BEST {:.1f}%   DEATHS {}   AHEAD {}   GAP {:.0f}",
+                g_state.bestProgress,
+                g_state.deaths,
+                g_state.hazardsAhead,
+                g_state.nextHazardGap
+            );
+            m_stats->setString(line.c_str());
         }
     }
 
 public:
-    static PilotPanel* create() {
+    static PilotPanel* create(PlayLayer* layer) {
         auto* ret = new PilotPanel();
         if (ret && ret->initWithColor({0, 0, 0, 175})) {
             ret->autorelease();
+            ret->m_layer = layer;
             ret->build();
             return ret;
         }
@@ -345,35 +481,35 @@ public:
         const auto center = cocos2d::CCPoint(size.width * 0.5f, size.height * 0.5f);
 
         auto* panel = cocos2d::CCLayerColor::create(
-            cocos2d::ccColor4B{8, 12, 20, 245}, 350.f, 270.f
+            cocos2d::ccColor4B{8, 12, 20, 248}, 360.f, 260.f
         );
-        panel->setPosition({center.x - 175.f, center.y - 135.f});
+        panel->setPosition({center.x - 180.f, center.y - 130.f});
         this->addChild(panel);
 
         auto* title = cocos2d::CCLabelBMFont::create("LUMIX PILOT", "bigFont.fnt");
-        title->setPosition({center.x, center.y + 96.f});
+        title->setPosition({center.x, center.y + 91.f});
         title->setScale(0.9f);
         this->addChild(title);
 
         m_stats = cocos2d::CCLabelBMFont::create("", "chatFont.fnt");
-        m_stats->setPosition({center.x, center.y + 65.f});
-        m_stats->setScale(0.72f);
+        m_stats->setPosition({center.x, center.y + 59.f});
+        m_stats->setScale(0.58f);
         this->addChild(m_stats);
 
         auto* menu = cocos2d::CCMenu::create();
         menu->setPosition({0.f, 0.f});
         this->addChild(menu, 2);
 
-        auto* autoItem = addButton(menu, "AUTO: OFF", {center.x, center.y + 25.f}, menu_selector(PilotPanel::onAuto));
+        auto* autoItem = addButton(menu, "AUTO: OFF", {center.x, center.y + 20.f}, menu_selector(PilotPanel::onAuto));
         m_autoButton = static_cast<ButtonSprite*>(autoItem->getNormalImage());
 
-        auto* pathItem = addButton(menu, "PATH: ON", {center.x, center.y - 18.f}, menu_selector(PilotPanel::onPath));
+        auto* pathItem = addButton(menu, "PATH: ON", {center.x, center.y - 22.f}, menu_selector(PilotPanel::onPath));
         m_pathButton = static_cast<ButtonSprite*>(pathItem->getNormalImage());
 
-        auto* retryItem = addButton(menu, "RETRY: ON", {center.x, center.y - 61.f}, menu_selector(PilotPanel::onRetry));
+        auto* retryItem = addButton(menu, "RETRY: ON", {center.x, center.y - 64.f}, menu_selector(PilotPanel::onRetry));
         m_retryButton = static_cast<ButtonSprite*>(retryItem->getNormalImage());
 
-        addButton(menu, "CLOSE", {center.x, center.y - 104.f}, menu_selector(PilotPanel::onClose));
+        addButton(menu, "CLOSE", {center.x, center.y - 106.f}, menu_selector(PilotPanel::onClose));
         refresh();
     }
 
@@ -393,9 +529,108 @@ public:
     }
 
     void onClose(cocos2d::CCObject*) {
-        this->removeFromParentAndCleanup(true);
+        if (m_layer) m_layer->removeChildByTag(kPanelTag, true);
+    }
+};
+
+class PilotBubble : public cocos2d::CCLayer {
+    PlayLayer* m_layer = nullptr;
+    bool m_pressed = false;
+    bool m_dragged = false;
+    cocos2d::CCPoint m_startTouch{};
+    cocos2d::CCPoint m_dragOffset{};
+    cocos2d::CCDrawNode* m_disc = nullptr;
+
+public:
+    static PilotBubble* create(PlayLayer* layer) {
+        auto* ret = new PilotBubble();
+        if (ret && ret->init(layer)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
     }
 
+    bool init(PlayLayer* layer) {
+        if (!CCLayer::init()) return false;
+        m_layer = layer;
+        this->setContentSize({58.f, 58.f});
+        this->setAnchorPoint({0.5f, 0.5f});
+        this->setTouchMode(kCCTouchesOneByOne);
+        this->setTouchPriority(-500);
+        this->setTouchEnabled(true);
+
+        m_disc = cocos2d::CCDrawNode::create();
+        if (!m_disc) return false;
+        m_disc->drawDot({29.f, 29.f}, 26.f, cocos2d::ccColor4F{0.035f, 0.11f, 0.20f, 0.94f});
+        m_disc->drawCircle(
+            {29.f, 29.f}, 26.f,
+            cocos2d::ccColor4F{0.32f, 0.78f, 1.f, 0.98f},
+            2.f,
+            cocos2d::ccColor4F{0.f, 0.f, 0.f, 0.f},
+            48
+        );
+        this->addChild(m_disc);
+
+        auto* label = cocos2d::CCLabelBMFont::create("AI", "bigFont.fnt");
+        label->setPosition({29.f, 29.f});
+        label->setScale(0.66f);
+        this->addChild(label);
+
+        const auto size = cocos2d::CCDirector::sharedDirector()->getWinSize();
+        this->setPosition({38.f, size.height * 0.55f});
+        return true;
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!touch || !this->getParent()) return false;
+
+        const auto local = this->convertToNodeSpace(touch->getLocation());
+        if (distance(local, {29.f, 29.f}) > 29.f) return false;
+
+        const auto parentPoint = this->getParent()->convertToNodeSpace(touch->getLocation());
+        m_startTouch = parentPoint;
+        m_dragOffset = {
+            this->getPositionX() - parentPoint.x,
+            this->getPositionY() - parentPoint.y
+        };
+        m_pressed = true;
+        m_dragged = false;
+        return true;
+    }
+
+    void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!m_pressed || !touch || !this->getParent()) return;
+
+        const auto point = this->getParent()->convertToNodeSpace(touch->getLocation());
+        if (!m_dragged && distance(point, m_startTouch) > 7.f) m_dragged = true;
+
+        if (m_dragged) {
+            const auto size = cocos2d::CCDirector::sharedDirector()->getWinSize();
+            const float x = clampf(point.x + m_dragOffset.x, 31.f, size.width - 31.f);
+            const float y = clampf(point.y + m_dragOffset.y, 31.f, size.height - 31.f);
+            this->setPosition({x, y});
+        }
+    }
+
+    void ccTouchEnded(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
+        if (!m_pressed) return;
+        m_pressed = false;
+
+        if (!m_dragged && m_layer && !m_layer->getChildByTag(kPanelTag)) {
+            auto* panel = PilotPanel::create(m_layer);
+            if (panel) {
+                panel->setTag(kPanelTag);
+                m_layer->addChild(panel, 11000);
+            }
+        }
+    }
+
+    void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
+        m_pressed = false;
+        m_dragged = false;
+    }
 };
 
 class $modify(LumixPilotPlayLayer, PlayLayer) {
@@ -409,36 +644,18 @@ class $modify(LumixPilotPlayLayer, PlayLayer) {
         PlayLayer::onEnterTransitionDidFinish();
         bindLevel(m_level);
 
-        auto* menu = cocos2d::CCMenu::create();
-        menu->setPosition({0.f, 0.f});
-
-        auto* circle = cocos2d::CCDrawNode::create();
-        circle->drawDot({24.f, 24.f}, 23.f, cocos2d::ccColor4F{0.08f, 0.45f, 0.9f, 0.96f});
-        auto* label = cocos2d::CCLabelBMFont::create("AI", "bigFont.fnt");
-        label->setPosition({24.f, 24.f});
-        label->setScale(0.68f);
-        circle->addChild(label);
-
-        auto* item = CCMenuItemSpriteExtra::create(circle, this, menu_selector(LumixPilotPlayLayer::onPilotMenu));
-        item->setPosition({
-            cocos2d::CCDirector::sharedDirector()->getWinSize().width - 38.f,
-            cocos2d::CCDirector::sharedDirector()->getWinSize().height - 58.f
-        });
-        menu->addChild(item);
-        this->addChild(menu, 10000);
-
-        if (auto* renderer = PredictionRenderer::create(this)) {
-            renderer->setTag(0x4C5052);
-            this->addChild(renderer, 9000);
+        if (!this->getChildByTag(kBubbleTag)) {
+            if (auto* bubble = PilotBubble::create(this)) {
+                bubble->setTag(kBubbleTag);
+                this->addChild(bubble, 10000);
+            }
         }
-    }
 
-    void onPilotMenu(cocos2d::CCObject*) {
-        if (this->getChildByTag(0x4C504E)) return;
-        auto* panel = PilotPanel::create();
-        if (panel) {
-            panel->setTag(0x4C504E);
-            this->addChild(panel, 11000);
+        if (!this->getChildByTag(kRendererTag)) {
+            if (auto* renderer = PredictionRenderer::create(this)) {
+                renderer->setTag(kRendererTag);
+                this->addChild(renderer, 9000);
+            }
         }
     }
 
@@ -446,7 +663,11 @@ class $modify(LumixPilotPlayLayer, PlayLayer) {
         PlayLayer::update(dt);
         pilotTick(this, dt);
     }
+
+    void onQuit() {
+        stopInput(this);
+        PlayLayer::onQuit();
+    }
 };
 
 } // namespace lumixpilot
-
