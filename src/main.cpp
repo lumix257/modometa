@@ -179,10 +179,13 @@ static void sampleMotion(PlayerObject* player, float dt) {
 static void sendJumpInput(PlayLayer* layer, bool down) {
     if (!layer || !layer->m_player1 || g_state.jumpPressed == down) return;
 
-    // Use the game's canonical input dispatcher. Calling PlayerObject
-    // directly skips GJBaseGameLayer bookkeeping (jump state, dual mode,
-    // game events, replay/action recording and input effects).
-    layer->handleButton(down, 1, true);
+    // Queue the input exactly like Geometry Dash's own touch handler.
+    // handleButton() is the consumer called from processQueuedButtons()
+    // during the physics update; calling it here (after PlayLayer::update)
+    // can put the press outside the logic step and lose the jump.
+    // queueButton's third argument is isPlayer2, so false targets P1.
+    // m_timestamp is the game's current input timeline.
+    layer->queueButton(1, down, false, layer->m_timestamp);
     g_state.jumpPressed = down;
 }
 
