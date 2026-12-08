@@ -1,27 +1,24 @@
 # Lumix Pilot
 
-An Android Geode mod prototype for Geometry Dash 2.2091.
+Experimental Android Geode mod for Geometry Dash 2.2091.
 
-## Current features
+## v0.2.0 changes
 
-- Small floating **AI** button inside the level.
-- In-game panel to toggle auto pilot, prediction path and auto retry.
-- Forward path estimate rendered over gameplay.
-- Hazard proximity analysis using the live game's hazard collision objects.
-- Five timing candidates, evaluated between attempts with an upper-confidence-bound style selection.
-- Automatic retry after death. In Practice Mode it asks the game to return to the current checkpoint; otherwise it restarts from the beginning.
-- Android 32-bit and 64-bit builds through GitHub Actions.
+- Replaced the top-right menu item with a circular touch control on the left side of the playfield.
+- The AI bubble can be dragged around the screen. Touches outside its circular hit area are passed through to the game.
+- Jump press/release now goes through Geometry Dash's own `handleButton` input path (Jump = button 1), rather than calling the player object directly.
+- Cube/robot/ball/spider/UFO click eligibility is separated from ship/wave/swing hold control.
+- Jump timing uses measured horizontal movement and a longer speed-scaled lead distance. Nearby hazards are clustered so multi-spike groups are noticed earlier.
+- The path is estimated from observed player movement. When grounded, it stays level instead of incorrectly applying gravity to a grounded cube.
+- Up to seven upcoming hazards are marked, rather than drawing only the nearest one.
+- Retry and practice-checkpoint behavior remain available.
 
-## Build
+## Install
 
-The workflow at `.github/workflows/android.yml` uses Geode's build action and targets Geometry Dash 2.2091 via Geode SDK 6.1.0.
+Build through GitHub Actions and install the combined `Lumix-Pilot-Android` artifact.
 
-Open **Actions → Build Lumix Pilot (Android)** and download the `Lumix-Pilot-Android` artifact after a successful run. The artifact contains the installable `.geode` package.
+## Honest limitations
 
-## Important limitations
+This is still a heuristic pilot, not a complete solver or a verified full-level bot. It reads the game's hazard collision list and predicts from observed motion; it does not yet run a cloned copy of the entire 2.2 physics/trigger system. Custom triggers, portals, moving hazards, dual sections, dash/teleport sequences and complex platformer gameplay can still defeat it. Ship/wave/swing steering is a basic vertical lane controller and needs real device testing.
 
-This is an experimental heuristic controller, not a proof-capable solver. The prediction line is an approximation based on the live player's current velocity and nearby hazards. It does not clone the complete Geometry Dash 2.2 simulation, so moving triggers, dual gameplay, teleport/dash interactions, complex gravity changes, custom mechanics and some platformer sections can defeat it.
-
-Timing candidates are compared across real attempts. They are not five exact parallel simulations of the game. Rollback uses the game's own Practice Mode checkpoint behavior; in normal mode the retry starts the level again. There is no arbitrary rewind of every internal game object.
-
-The first build must pass GitHub Actions and then be installed and tested on an Android device before it can be called verified.
+Compilation proves only that the package builds. It does not prove that every mode survives in live levels.
