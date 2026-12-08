@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace geode::prelude;
@@ -107,8 +108,6 @@ static std::vector<HazardInfo> scanHazards(
 
     const auto playerRect = player->getObjectRect();
     const float playerRight = playerRect.origin.x + playerRect.size.width;
-    const float playerY = player->getPositionY();
-
     for (auto* object : layer->m_hazardCollisionObjects) {
         if (!object || object->m_isDisabled || object->m_shouldDeactivate || !object->getParent()) {
             continue;
@@ -362,14 +361,14 @@ static RouteChoice simulateTapRoute(
             if (hazard.rect.intersectsRect(playerBox)) {
                 route.hit = true;
                 route.safeTime = t - dt;
-                route.endpoint = {x, y};
+                route.endpoint = cocos2d::CCPoint(x, y);
                 route.points.push_back(route.endpoint);
                 return route;
             }
         }
 
         route.safeTime = t;
-        route.endpoint = {x, y};
+        route.endpoint = cocos2d::CCPoint(x, y);
         route.points.push_back(route.endpoint);
     }
 
@@ -542,7 +541,6 @@ public:
         auto* parent = player->getParent();
         if (!parent) return;
 
-        const bool grounded = player->m_isOnGround || player->m_touchingGround;
         const auto hazards = scanHazards(
             m_layer, player,
             clampf(std::abs(horizontalSpeed(player)) * 1.35f + 260.f, 900.f, 2600.f)
