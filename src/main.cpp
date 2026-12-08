@@ -591,10 +591,10 @@ public:
 
         const auto parentPoint = this->getParent()->convertToNodeSpace(touch->getLocation());
         m_startTouch = parentPoint;
-        m_dragOffset = {
+        m_dragOffset = cocos2d::CCPoint(
             this->getPositionX() - parentPoint.x,
             this->getPositionY() - parentPoint.y
-        };
+        );
         m_pressed = true;
         m_dragged = false;
         return true;
