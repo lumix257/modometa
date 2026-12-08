@@ -179,14 +179,10 @@ static void sampleMotion(PlayerObject* player, float dt) {
 static void sendJumpInput(PlayLayer* layer, bool down) {
     if (!layer || !layer->m_player1 || g_state.jumpPressed == down) return;
 
-    // Drive player 1 directly. The layer dispatcher can route queued/touch
-    // input differently depending on replay/dual-touch state; the player
-    // method is the same input path used by the game's own button handler.
-    if (down) {
-        layer->m_player1->pushButton(PlayerButton::Jump);
-    } else {
-        layer->m_player1->releaseButton(PlayerButton::Jump);
-    }
+    // Use the game's canonical input dispatcher. Calling PlayerObject
+    // directly skips GJBaseGameLayer bookkeeping (jump state, dual mode,
+    // game events, replay/action recording and input effects).
+    layer->handleButton(down, 1, true);
     g_state.jumpPressed = down;
 }
 
@@ -317,7 +313,11 @@ static void pilotTick(PlayLayer* layer, float dt) {
     }
 
     const bool grounded = player->m_isOnGround || player->m_touchingGround;
-    const bool canClickNow = grounded || player->m_isBird || player->m_isSpider;
+
+    // Tap modes: cube, ball, robot and spider require a grounded press.
+    // UFO (m_isBird) accepts an airborne tap. Ship/wave/swing are handled
+    // above as continuous hold modes.
+    const bool canClickNow = grounded || player->m_isBird;
     if (!canClickNow) return;
 
     const float lead = jumpLeadDistance(player, hazards);
@@ -327,8 +327,11 @@ static void pilotTick(PlayLayer* layer, float dt) {
     // take-off threshold on mobile, but don't wait until deep overlap.
     if (gap <= lead && gap >= -72.f) {
         sendJumpInput(layer, true);
-        g_state.pulseRemaining = 0.045f;
-        g_state.jumpCooldown = 0.12f;
+
+        // Robot jump height is controlled by hold duration; other tap modes
+        // use a short press. Keep the press/release routed through the layer.
+        g_state.pulseRemaining = player->m_isRobot ? 0.105f : 0.055f;
+        g_state.jumpCooldown = player->m_isRobot ? 0.18f : 0.12f;
     }
 }
 
