@@ -1,0 +1,19 @@
+{
+  "geode": "6.1.0",
+  "gd": {
+    "android": "2.2091"
+  },
+  "id": "lumix.pilot",
+  "name": "Lumix Pilot",
+  "version": "v0.1.0",
+  "developer": "Lumix",
+  "description": "Adaptive in-game pilot with hazard forecasting, timing search and automatic retry.",
+  "tags": [
+    "gameplay",
+    "utility",
+    "offline"
+  ],
+  "links": {
+    "source": "https://github.com/lumix257/modometa/tree/lumix-pilot"
+  }
+}
