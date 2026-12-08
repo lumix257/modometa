@@ -494,6 +494,55 @@ public:
             previous = current;
         }
 
+
+        // Alternative route previews: immediate jump and delayed jump.
+        // Each route is simulated independently against the same upcoming
+        // hazard rectangles, and its endpoint marks the predicted outcome.
+        if (!player->m_isShip && !player->m_isDart && !player->m_isSwing) {
+            for (int routeIndex = 0; routeIndex < 2; ++routeIndex) {
+                const float launchDelay = routeIndex == 0 ? 0.f : 0.18f;
+                float routeY = origin.y;
+                float routeVy = grounded ? 0.f : vy;
+                float routeX = origin.x;
+                bool launched = false;
+                bool hit = false;
+                cocos2d::CCPoint routePrevious = toRenderer(origin);
+                cocos2d::CCPoint endpoint = routePrevious;
+                constexpr float routeStep = 1.f / 90.f;
+                for (float t = 0.f; t <= 1.15f; t += routeStep) {
+                    if (!launched && t >= launchDelay && (grounded || player->m_isBird)) {
+                        routeVy = 820.f;
+                        launched = true;
+                    }
+                    routeX += vx * routeStep;
+                    routeVy += (ay < -250.f ? ay : -1900.f) * routeStep;
+                    routeY += routeVy * routeStep;
+                    const cocos2d::CCRect routeBox(
+                        routeX - halfWidth, routeY - halfHeight,
+                        halfWidth * 2.f, halfHeight * 2.f
+                    );
+                    for (auto const& hazard : hazards) {
+                        if (hazard.rect.intersectsRect(routeBox)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    endpoint = toRenderer({routeX, routeY});
+                    const auto routeColor = hit
+                        ? cocos2d::ccColor4F{1.f, 0.24f, 0.18f, 0.72f}
+                        : (routeIndex == 0
+                            ? cocos2d::ccColor4F{0.20f, 0.72f, 1.f, 0.82f}
+                            : cocos2d::ccColor4F{0.78f, 0.48f, 1.f, 0.72f});
+                    m_draw->drawSegment(routePrevious, endpoint, 1.8f, routeColor);
+                    routePrevious = endpoint;
+                    if (hit) break;
+                }
+                m_draw->drawDot(endpoint, 5.f, hit
+                    ? cocos2d::ccColor4F{1.f, 0.18f, 0.12f, 1.f}
+                    : cocos2d::ccColor4F{0.18f, 1.f, 0.62f, 1.f});
+            }
+        }
+
         // Mark several upcoming hazards, not just the closest one.
         const size_t markerCount = std::min<size_t>(hazards.size(), 7);
         for (size_t i = 0; i < markerCount; ++i) {
